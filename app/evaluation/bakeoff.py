@@ -154,6 +154,22 @@ class MeteredClient(OllamaClient):
         self.calls.append(entry)
 
 
+class PinnedModelBroker:
+    """Keep every route on the candidate under test.
+
+    RazaAgent asks its broker for a model on each turn and switches the
+    client to it, so replacing only the client would evaluate the production
+    tags instead of the candidate.
+    """
+
+    def __init__(self, model, code_model=None):
+        self.model = model
+        self.code_model = code_model or model
+
+    def model_for(self, task):
+        return self.code_model if task == "coding" else self.model
+
+
 def memory_sample(meminfo="/proc/meminfo"):
     """Available RAM and swap use in MB, or {} where /proc is unavailable."""
     try:
@@ -464,6 +480,7 @@ def run_agent_case(case, candidate, *, host, seed, sink, agent_factory=None):
         with contextlib.redirect_stdout(log):
             agent = agent_factory()
             client = agent.client = MeteredClient(host=host, model=candidate.tag, seed=seed, sink=sink)
+            agent.model_broker = PinnedModelBroker(candidate.tag)
             toolbox = StubToolbox(agent.tools).install()
             for turn in case.turns:
                 response = str(agent.ask(turn) or "")
@@ -580,16 +597,17 @@ def evaluate_candidate(candidate, *, profile, host, runs=2, seed=3407, capabilit
                 log(f"  [{'PASS' if result.passed else 'FAIL'}] run {run + 1} {case.case_id:28} "
                     f"{result.seconds:6.1f}s  {'; '.join(result.failures)[:110]}")
                 results.append(result)
+            # Every scored suite follows the same all-runs-pass policy.
+            if capability:
+                results.extend(_capability_results(candidate, host=host, seed=seed + run, errors=errors, log=log))
+                memory.append(memory_sample())
+            if coding:
+                results.extend(_coding_results(candidate, profile=profile, host=host, seed=seed + run,
+                                               sink=sink, errors=errors, log=log))
+                memory.append(memory_sample())
             per_run.append(results)
         merged = merge_runs(per_run)
-
-        if capability:
-            merged.extend(_capability_results(candidate, host=host, seed=seed, errors=errors, log=log))
-            memory.append(memory_sample())
-        if coding:
-            merged.extend(_coding_results(candidate, profile=profile, host=host, seed=seed,
-                                          sink=sink, errors=errors, log=log))
-            memory.append(memory_sample())
+        errors[:] = list(dict.fromkeys(errors))
 
     report["cases"] = [asdict(r) for r in merged]
     report["categories"] = category_scores(merged)

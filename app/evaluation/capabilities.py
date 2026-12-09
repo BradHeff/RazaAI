@@ -123,12 +123,17 @@ def _state(agent):
 def _new_agent(model: str, base_url: str, seed: int):
     from app.agent.agent import RazaAgent
 
+    from app.evaluation.bakeoff import PinnedModelBroker
+
     agent = RazaAgent()
     agent.client = CandidateOllamaAdapter(
         model=model,
         base_url=base_url,
         seed=seed,
     )
+    # Without this the agent's broker switches the adapter back to the
+    # configured production tag on the first turn.
+    agent.model_broker = PinnedModelBroker(model)
 
     recorder = ToolExecutionRecorder(agent.tools)
     recorder.install()

@@ -92,6 +92,8 @@ class EvaluationTests(unittest.TestCase):
         self.assertIsNotNone(report["cold_start_s"])
         self.assertTrue(all(body["options"].get("seed") == 3407 for body in chats[1:]),
                         "evaluation requests carry the fixed seed")
+        self.assertEqual({body["model"] for body in chats}, {CANDIDATE.tag},
+                         "every turn must reach the candidate, not the production tag")
         dns = next(c for c in report["cases"] if c["case_id"] == "tools.dns")
         self.assertIn("dns_lookup", dns["model_tool_calls"], "a host lookup reaches the model with dns_lookup")
 
@@ -122,6 +124,25 @@ class EvaluationTests(unittest.TestCase):
         report = bakeoff.judge({"cases": [bakeoff.asdict(result)], "performance": {}})
         self.assertFalse(report["disqualified"], "an application gap must not disqualify a model")
         self.assertEqual(bakeoff.category_scores([result]), {})
+
+    def test_capability_suite_evaluates_the_candidate(self):
+        from app.evaluation.capabilities import _new_agent
+        agent, _ = _new_agent(CANDIDATE.tag, "http://127.0.0.1:9", 1)
+        self.assertEqual(agent.model_broker.model_for("conversation"), CANDIDATE.tag)
+        self.assertEqual(agent.model_broker.model_for("coding"), CANDIDATE.tag)
+
+    def test_answer_and_coding_suites_repeat_every_run(self):
+        seeds = []
+
+        def capability(candidate, *, host, seed, errors, log):
+            seeds.append(seed)
+            return [bakeoff.CaseResult("capability.x", "capability", False, seed == 3407)]
+
+        with FakeOllama() as fake, patch.object(bakeoff, "_capability_results", capability):
+            report = bakeoff.evaluate_candidate(CANDIDATE, profile=PROFILE, host=fake.url, runs=2,
+                                                capability=True, cases=(), log=quiet)
+        self.assertEqual(seeds, [3407, 3408])
+        self.assertEqual(report["categories"]["capability"]["passed"], 0, "flaky answer must not score")
 
     def test_case_passes_only_if_every_run_passes(self):
         good = bakeoff.CaseResult("a", "tools", True, True)
