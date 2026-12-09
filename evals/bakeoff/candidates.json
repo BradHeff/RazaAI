@@ -1,0 +1,46 @@
+{
+  "candidates": [
+    {
+      "name": "qwen3-4b-2507",
+      "source": "hf.co/unsloth/Qwen3-4B-Instruct-2507-GGUF:Q4_K_M",
+      "lineage": "Qwen3 4B Instruct 2507 Q4_K_M",
+      "model_terms": ["Qwen3"],
+      "think": "auto",
+      "notes": "Current 8g default (baseline). Non-thinking instruct model from July 2025."
+    },
+    {
+      "name": "qwen3.5-4b",
+      "source": "hf.co/unsloth/Qwen3.5-4B-GGUF:Q4_K_M",
+      "lineage": "Qwen3.5 4B Q4_K_M",
+      "model_terms": ["Qwen3.5", "Qwen 3.5"],
+      "think": "off",
+      "notes": "February 2026 hybrid-attention model. It thinks by default, so it is scored with thinking off to fit the 4,096-token window."
+    },
+    {
+      "name": "qwen3.5-4b-think",
+      "source": "hf.co/unsloth/Qwen3.5-4B-GGUF:Q4_K_M",
+      "lineage": "Qwen3.5 4B Q4_K_M",
+      "model_terms": ["Qwen3.5", "Qwen 3.5"],
+      "think": "on",
+      "enabled": false,
+      "notes": "Same weights with thinking on, to measure what reasoning costs in speed and context. Run with --all or --only."
+    },
+    {
+      "name": "nemotron3-nano-4b",
+      "source": "hf.co/nvidia/NVIDIA-Nemotron-3-Nano-4B-GGUF:Q4_K_M",
+      "lineage": "NVIDIA Nemotron 3 Nano 4B Q4_K_M",
+      "model_terms": ["Nemotron"],
+      "think": "auto",
+      "notes": "NVIDIA's hybrid Mamba-Transformer edge model, listed for the Orin Nano. Needs an Ollama build with nemotron_h support."
+    },
+    {
+      "name": "gemma3-4b",
+      "source": "gemma3:4b",
+      "lineage": "Gemma 3 4B Q4_K_M",
+      "model_terms": ["Gemma"],
+      "think": "auto",
+      "enabled": false,
+      "notes": "Comparison only: Ollama's gemma3 template has no native tool calling, so tool cases are expected to fail."
+    }
+  ]
+}

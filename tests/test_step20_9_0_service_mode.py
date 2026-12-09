@@ -151,7 +151,8 @@ def main():
         assert seen["body"]["keep_alive"] == server_module.OLLAMA_KEEP_ALIVE
         from app.ollama_client import OllamaClient, normalize_keep_alive
         assert normalize_keep_alive("-1") == -1 and normalize_keep_alive("0") == 0
-        assert normalize_keep_alive("30m") == "30m" and normalize_keep_alive(None) == "30m"
+        assert normalize_keep_alive("30m") == "30m"
+        assert normalize_keep_alive(None) == server_module.OLLAMA_KEEP_ALIVE  # profile default, not a fixed 30m
         assert OllamaClient(keep_alive="-1").keep_alive == -1
         bad = subprocess.run([sys.executable, "bin/raza", "--helth"], env=env, capture_output=True, text=True, timeout=20)
         assert bad.returncode == 64 and "unknown option" in bad.stderr and "--helth" not in _FakeAgent.calls

@@ -112,6 +112,9 @@ class OllamaClient:
     # "think" is only valid for models that advertise the capability
     # (Qwen3 does; Qwen2.5-Coder does not and Ollama rejects the field).
     _capabilities_cache = {}
+    # Extra Ollama sampling options (e.g. a fixed seed) merged into every
+    # request. None in production; evaluations set it for repeatable runs.
+    request_options = None
     _model_info_cache = {}
     _cache_lock = threading.Lock()
     # Metadata goes stale when the operator rebuilds a model with
@@ -325,7 +328,7 @@ class OllamaClient:
             **self._think_field(),
             "stream": False,
             "keep_alive": self.keep_alive,
-            "options": {"num_batch": OLLAMA_NUM_BATCH},
+            "options": {"num_batch": OLLAMA_NUM_BATCH, **(self.request_options or {})},
         }
         if format:
             payload["format"] = format
@@ -436,7 +439,7 @@ class OllamaClient:
             **self._think_field(),
             "stream": True,
             "keep_alive": self.keep_alive,
-            "options": {"num_batch": OLLAMA_NUM_BATCH},
+            "options": {"num_batch": OLLAMA_NUM_BATCH, **(self.request_options or {})},
         }
         if self.num_ctx is not None:
             payload["options"]["num_ctx"] = self.num_ctx

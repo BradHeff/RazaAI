@@ -30,6 +30,7 @@ FAST = (
     "tests.test_step20_15_1_8_cortana_personality",
     "tests.test_step20_15_1_9_conversation_coherence",
     "tests.test_step20_15_1_10_identity_followup_authority",
+    "tests.test_model_bakeoff",
 )
 
 # Core behavior that should pass before packaging, but is slower than FAST.

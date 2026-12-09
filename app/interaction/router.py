@@ -101,6 +101,9 @@ class InteractionRouter:
         "promote",
         "ping",
         "query",
+        "resolve",
+        "lookup",
+        "nslookup",
     }
 
     FAILURE_PATTERNS = (
@@ -274,6 +277,9 @@ class InteractionRouter:
     def _action_requested(cls, text: str) -> bool:
         words = set(re.findall(r"[a-zA-Z]+", text.lower()))
         if words & cls.ACTION_WORDS:
+            return True
+        # "Look up the IP for host" asks for a DNS lookup, an operation.
+        if re.search(r"\blook\s+up\b", text, re.I):
             return True
 
         # Polite/request forms that still clearly ask for an operation.

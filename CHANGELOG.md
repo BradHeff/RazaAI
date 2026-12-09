@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+* Added a model bake-off (`scripts.model_bakeoff`) that scores candidate models on persona, rules, tool use, answers, coding, speed and memory through the real agent, and ranks them for the Jetson profile.
+* Host lookups such as "look up the IP address for intranet.example.edu.au" now offer the model `dns_lookup`. Previously no networking tool was offered.
+* Fixed the service-mode test that expected a fixed 30-minute keep-alive after the default began following the profile setting.
 * Explained RazaAI's Cortana-inspired identity and principled loyalty in the README and her self-introduction.
 
 * Unified the persona across conversation, coding and model setup. Loyalty includes protective disagreement, independent reasoning and accepting corrections.

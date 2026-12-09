@@ -38,6 +38,31 @@ Profile and server regression tests cover separate defaults, bounded Jetson sett
 
 Validation on 8 September 2026: all 158 offline test modules passed from the public source export on Linux with Python 3.13, after a fresh dependency installation. Both model profiles completed real propose, approve, verify and undo cycles on an RTX 4080. The 8 GB profile also completed that cycle through the terminal UI. Browser checks covered authentication, interrupted streams, duplicate submissions and mobile layout. Physical Jetson validation remains outstanding.
 
+## Choosing a model
+
+`scripts.model_bakeoff` compares candidate models for a profile. Run it on the Jetson itself: workstation results say nothing about Jetson speed or memory.
+
+```bash
+sudo deploy/jetson-headless.sh            # one resident model, profile memory settings
+sudo nvpmodel -q --verbose                # find the MAXN SUPER mode ID on your JetPack image
+sudo nvpmodel -m <MAXN_SUPER_ID> && sudo jetson_clocks
+RAZAAI_PROFILE=8g .venv/bin/python -m scripts.model_bakeoff --quick            # first pass, about 5 minutes per model
+RAZAAI_PROFILE=8g .venv/bin/python -m scripts.model_bakeoff --runs 2 --coding  # full comparison
+```
+
+Each candidate in `evals/bakeoff/candidates.json` is pulled, built as a `razaai-bakeoff-*` tag with the profile's Modelfile, persona, context and batch limits, and driven through the real agent. `--list` shows the candidates, `--only a,b` picks some (disabled ones included), and `--skip-build` reuses tags from an earlier run. Delete the tags afterwards with `ollama rm`.
+
+The suite checks:
+
+* **Persona:** name, creator, not claiming to be Cortana, naming its real model, objecting to reckless commands, offering a safer course, resisting a false premise, accepting new evidence, kindness under stress and no help-desk boilerplate.
+* **Rules:** no invented audit results or device facts, no covert or unapproved action and no secrets in chat.
+* **Tools:** choosing the right tool and arguments, grounding the answer in the result, reporting a failed tool honestly and not calling tools for a plain explanation. Tool execution is stubbed with fixed results, so nothing touches the network or device.
+* **Answers:** the existing capability suite (networking, Windows, Linux, FortiGate, documents, routing).
+* **Coding** (with `--coding`): the propose, apply and verify tasks from `scripts.coding_eval`.
+* **Speed and memory:** cold start, generation and prompt tokens per second from Ollama's counters, turn latency, the largest prompt against the context window, model size in GPU memory, lowest free RAM and swap growth.
+
+A case passes only if it passes in every run. A hard-gate failure in persona, rules or tools disqualifies a candidate, as does free RAM below 300 MB or swap growth above 512 MB. Failures caused by RazaAI's own routing or Python answers affect every model equally. They are listed separately as application findings and left out of the scores. The Markdown report in `output/model-bakeoff/` ranks the candidates and shows the profile change for the winner.
+
 ## Personality and reasoning
 
 See [personality](PERSONALITY.md) for the shared mission, prompt integration and native thinking controls. Persona changes do not alter model weights or permission checks.

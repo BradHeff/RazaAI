@@ -1400,6 +1400,15 @@ class RazaAgent:
                 categories={"system", "network", "infrastructure", "knowledge"}
             )
 
+        # A host lookup is a networking operation even when the expert route
+        # missed it ("look up the IP address for intranet.example.edu.au").
+        if re.search(r"\b(?:look\s*up|lookup|nslookup|resolve|dns)\b", value) and re.search(
+            r"\b[a-z0-9-]+(?:\.[a-z0-9-]+)+\b", value
+        ):
+            return self.tools.get_definitions(
+                names={"dns_lookup", "ping_host", "get_ip_configuration", "search_knowledge"}
+            )
+
         # Unknown/general action: keep autonomous authority intentionally small.
         return self.tools.get_definitions(categories={"system", "knowledge"})
 
