@@ -50,17 +50,23 @@ def main():
     print("[PASS] registry supports category/name-scoped model definitions")
 
     # Networking scopes must not drag unrelated high-cost authority families in.
-    helper_start = agent.index("def _model_tools_for_turn")
-    helper_end_candidates = [
-        pos for marker in ("def _format_improvement_summary", "def ask(")
-        if (pos := agent.find(marker, helper_start + 1)) >= 0
-    ]
-    assert helper_end_candidates
-    helper = agent[helper_start:min(helper_end_candidates)]
-    assert '"create_document"' in helper  # Only in explicit document branch
-    assert '"start_self_improvement"' not in helper
-    assert '"run_model_training"' not in helper
-    assert '"promote_model_candidate"' not in helper
+    from types import SimpleNamespace
+    from app.agent.agent import RazaAgent
+    from app.tools.registry import ToolRegistry
+
+    picker = object.__new__(RazaAgent)
+    picker.tools = ToolRegistry()
+    picker.workspace_root = None
+    expensive = {"start_self_improvement", "stage_improvement_patch", "create_document",
+                 "apply_self_patch", "audit_project"}
+    for text in ("check why 10.0.0.5 port 443 is not reachable",
+                 "scan the lan for devices on 192.168.1.0/24",
+                 "check the ipsec tunnel on the fortigate",
+                 "is the wifi channel crowded here?"):
+        turn = SimpleNamespace(domain="networking", mode="action")
+        names = {d["function"]["name"] for d in picker._model_tools_for_turn(turn, text)}
+        assert names and not names & expensive, (text, names & expensive)
+        assert len(names) <= 16, (text, len(names))
     print("[PASS] networking schema selection excludes unrelated improvement/model tools")
 
     print()

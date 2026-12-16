@@ -59,9 +59,9 @@ def main():
     assert DiagnosticEngine._expand_reference_document(missing, 4200) is None
     print("[PASS] reference documents resolve by knowledge-relative path when the vector store was built elsewhere")
 
-    deploy = Path("deploy.sh").read_text(encoding="utf-8")
-    assert "scripts.ingest_knowledge" in Path("README.md").read_text()
-    print("[PASS] deploy.sh re-ingests knowledge so vector-store paths always match this machine")
+    install = Path("install.sh").read_text(encoding="utf-8")
+    assert "-m scripts.ingest_knowledge" in install
+    print("[PASS] install.sh builds the knowledge index on this machine so vector-store paths match")
 
     print("=" * 78)
     print("STEP 20.8.11 HERMETIC EVALUATION STATE PASSED")

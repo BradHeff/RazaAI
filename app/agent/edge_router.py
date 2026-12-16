@@ -70,8 +70,6 @@ class EdgeIntentRouter:
     PORT_CX = re.compile(r"\b\d+/\d+/\d+\b")
     PATCH_ID = re.compile(r"\bPATCH-\d{8}-\d{6}-\d{6}\b", re.I)
     IMPROVEMENT_ID = re.compile(r"\bIMPROVE-\d{8}-\d{6}-\d{6}\b", re.I)
-    TRAINING_ID = re.compile(r"\bTRAIN-\d{8}-\d{6}-\d{6}\b", re.I)
-    MODEL_ID = re.compile(r"\bMODEL-\d{8}-\d{6}-\d{6}\b", re.I)
     PORT_AOS = re.compile(r"\b(?:[A-Za-z]\d+|\d{1,2})\b")
 
     def __init__(self, manager=None):
@@ -295,8 +293,7 @@ class EdgeIntentRouter:
                     "from validated outcomes, audit my project, and build/test controlled "
                     "self-improvement candidates. I protect passwords, credentials, API "
                     "keys, and other secrets rather than exposing them. Production code "
-                    "promotion, model training, and active-model replacement require "
-                    "explicit approval."
+                    "promotion requires explicit approval."
                 ),
                 reason="Authoritative capability summary",
                 interrupts_playbook=True,
@@ -699,18 +696,15 @@ class EdgeIntentRouter:
                 response=(
                     "Yes. I can build code improvements in an isolated sandbox, "
                     "add regression tests, compare candidate behavior against trusted "
-                    "tests, and prepare a verified candidate for approval. I can also "
-                    "prepare model-training jobs and stage/test GGUF candidates. "
-                    "Production code changes, expensive training, and active-model "
-                    "replacement still require explicit approval and retain rollback."
+                    "tests, and prepare a verified candidate for approval. "
+                    "Production code changes still require explicit approval and "
+                    "retain rollback. Model training does not run on this device."
                 ),
                 reason="Controlled self-improvement capability question",
                 interrupts_playbook=True,
             )
 
         improvement_match = self.IMPROVEMENT_ID.search(text)
-        training_match = self.TRAINING_ID.search(text)
-        model_match = self.MODEL_ID.search(text)
 
         if improvement_match and any(word in lower for word in ("apply", "approve", "promote")):
             return EdgeRoute(
@@ -727,33 +721,6 @@ class EdgeIntentRouter:
                 tool="rollback_self_improvement",
                 arguments={"improvement_id": improvement_match.group(0).upper()},
                 reason="Explicit user request to roll back a promoted self-improvement",
-                interrupts_playbook=True,
-            )
-
-        if training_match and any(word in lower for word in ("run", "approve", "train", "start")):
-            return EdgeRoute(
-                kind="deterministic_tool",
-                tool="run_model_training",
-                arguments={"training_id": training_match.group(0).upper()},
-                reason="Explicit user approval to run prepared model training",
-                interrupts_playbook=True,
-            )
-
-        if model_match and any(word in lower for word in ("apply", "approve", "promote", "replace")):
-            return EdgeRoute(
-                kind="deterministic_tool",
-                tool="promote_model_candidate",
-                arguments={"model_id": model_match.group(0).upper()},
-                reason="Explicit user approval to replace the active Ollama model with a verified candidate",
-                interrupts_playbook=True,
-            )
-
-        if model_match and any(word in lower for word in ("rollback", "revert")):
-            return EdgeRoute(
-                kind="deterministic_tool",
-                tool="rollback_model_candidate",
-                arguments={"model_id": model_match.group(0).upper()},
-                reason="Explicit user request to restore the prior Ollama model",
                 interrupts_playbook=True,
             )
 

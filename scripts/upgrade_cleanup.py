@@ -9,6 +9,18 @@ from app.config import BASE_DIR
 
 OBSOLETE_PATHS = (
     "app/tools/app",  # Retired duplicate tool source tree
+    # Workstation, browser and full-screen interfaces retired by the Jetson-only build.
+    "app/tui",
+    "app/web",
+    "app/server.py",
+    "app/selfops/training.py",
+    "app/selfops/model_lifecycle.py",
+    "bin",
+    "razaai",
+    "razaai-8g",
+    "raza-code",
+    "deploy.sh",
+    "endpoint-install",
 )
 
 

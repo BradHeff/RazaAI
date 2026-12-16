@@ -391,17 +391,6 @@ When the user explicitly asks you to improve yourself on a topic/task/subject:
 You may autonomously build and verify a sandbox candidate. You cannot call
 promote_self_improvement or rollback_self_improvement yourself.
 
-MODEL IMPROVEMENT
-- Use prepare_model_training only for a genuine model-level behavior gap, not for
-  routing, tools, memory, web, document schemas, permissions or other Python concerns.
-- Candidate training examples must be synthetic/non-secret and consistent with RazaAI identity.
-- You cannot run expensive training yourself; run_model_training is hidden and requires
-  explicit user approval plus the training-machine environment opt-in.
-- After training, a GGUF may be staged with stage_model_candidate and verified using
-  a temporary Ollama tag. Never replace the active tag yourself.
-- Active GGUF/model replacement requires explicit user approval and Python creates a
-  rollback tag first.
-
 Do not modify production code merely to change your personality, identity facts,
 safety boundaries, approval controls, protected credentials, or model permissions.
 """.strip()
@@ -410,7 +399,7 @@ safety boundaries, approval controls, protected credentials, or model permission
 WORKSPACE_TOOL_GUIDANCE = """
 RAZAAI CODING WORKSPACE
 
-This session was launched with `raza-code` inside an explicit working directory.
+This session was launched with `raza` inside an explicit working directory.
 Python constrains workspace file tools to that directory.
 
 Rules:
@@ -886,9 +875,6 @@ def _render_authoritative_edge_result(tool_name, result, arguments=None):
     if tool_name in {
         "promote_self_improvement",
         "rollback_self_improvement",
-        "run_model_training",
-        "promote_model_candidate",
-        "rollback_model_candidate",
     }:
         if not result.success:
             return (
@@ -901,25 +887,9 @@ def _render_authoritative_edge_result(tool_name, result, arguments=None):
                 f"Improvement {payload.get('improvement_id', arguments.get('improvement_id'))} "
                 "was promoted successfully after verification. A rollback backup was retained."
             )
-        if tool_name == "rollback_self_improvement":
-            return (
-                f"Improvement {payload.get('improvement_id', arguments.get('improvement_id'))} "
-                "was rolled back successfully."
-            )
-        if tool_name == "run_model_training":
-            return (
-                f"Training job {payload.get('training_id', arguments.get('training_id'))} "
-                f"finished with status {payload.get('status', 'unknown')}. "
-                f"Log: {payload.get('log', 'not reported')}."
-            )
-        if tool_name == "promote_model_candidate":
-            return (
-                f"Model candidate {payload.get('model_id', arguments.get('model_id'))} "
-                "was promoted to the active Ollama tag. A rollback tag was created first."
-            )
         return (
-            f"Model candidate {payload.get('model_id', arguments.get('model_id'))} "
-            "was rolled back to the saved Ollama backup tag."
+            f"Improvement {payload.get('improvement_id', arguments.get('improvement_id'))} "
+            "was rolled back successfully."
         )
 
     if tool_name == "list_infrastructure":
@@ -1301,8 +1271,52 @@ class RazaAgent:
 
         return self.tools.get_definitions(names=names)
 
+    _FIELD_TOOL_PATTERNS = (
+        (r"\b(?:ports?|listening|firewall(?:ed)?|rdp|ssh|telnet|smb|reachable on)\b", {"port_check"}),
+        (r"\b(?:trace ?route|tracert|tracepath|hops?|path to|where .{0,20}(?:drops?|stops?))\b", {"traceroute"}),
+        (r"\b(?:https?|website|web ?site|web server|url|certificate|cert|ssl|tls|"
+         r"5\d\d error|404|redirect)\b", {"http_check"}),
+        (r"\b(?:subnet|cidr|netmask|subnet mask|wildcard|broadcast address|usable hosts|"
+         r"how many hosts)\b|\b\d{1,3}(?:\.\d{1,3}){3}/\d{1,2}\b", {"subnet_calculator"}),
+        # Reading the neighbour table is passive; an active sweep needs an explicit ask.
+        (r"\b(?:arp|mac address(?:es)?|neighbou?rs?)\b", {"lan_neighbors"}),
+        (r"\b(?:scan|sweep|devices?(?: are)? on|who(?:'s| is) on|what(?:'s| is) on|live hosts?)\b",
+         {"lan_neighbors", "lan_scan"}),
+        (r"\b(?:wi-?fi|wlan|ssid|wireless|signal strength|access points?|channel (?:overlap|interference|\d+))\b",
+         {"wifi_scan", "get_network_interfaces"}),
+    )
+
+    @classmethod
+    def _field_network_tools(cls, value):
+        """Names of field network tools that fit this request, plus basics."""
+        if re.search(r"\b(?:aruba|switch port|1/1/|2930|6100)\b", value):
+            return set()
+        names = set()
+        for pattern, tools in cls._FIELD_TOOL_PATTERNS:
+            if re.search(pattern, value):
+                names |= tools
+        if names:
+            names |= {"ping_host", "dns_lookup", "get_ip_configuration", "search_knowledge"}
+        return names
+
     def _model_tools_for_turn(self, interaction, user_input):
-        """Expose only tool schemas that can plausibly help this turn."""
+        """Expose only tool schemas that can plausibly help this turn.
+
+        Field network diagnostics (ports, paths, web services, subnets, LAN and
+        Wi-Fi) are added to whatever the domain routing picked, except for
+        workspace coding, documents and self-improvement turns.
+        """
+        definitions = self._domain_tools_for_turn(interaction, user_input)
+        value = str(user_input or "").casefold()
+        names = {d.get("function", {}).get("name") for d in definitions}
+        if names & {"workspace_read_file", "create_document", "start_self_improvement", "audit_project"}:
+            return definitions
+        extra = self._field_network_tools(value) - names
+        if extra:
+            definitions = list(definitions) + self.tools.get_definitions(names=extra)
+        return definitions
+
+    def _domain_tools_for_turn(self, interaction, user_input):
         value = str(user_input or "").casefold()
         domain = str(getattr(interaction, "domain", "") or "").casefold()
 
@@ -1329,12 +1343,11 @@ class RazaAgent:
         # Controlled self-improvement/model-work needs its own tool family plus
         # project/knowledge inspection, but not network/document schemas.
         if re.search(
-            r"\b(?:improve yourself|self[- ]?improvement|retrain|model training|"
-            r"gguf|model candidate|audit your code|inspect your code)\b",
+            r"\b(?:improve yourself|self[- ]?improvement|audit your code|inspect your code)\b",
             value,
         ):
             return self.tools.get_definitions(
-                categories={"selfops", "model_training", "model_lifecycle", "knowledge"}
+                categories={"selfops", "knowledge"}
             )
 
         if domain == "programming":
@@ -1391,6 +1404,9 @@ class RazaAgent:
                     "get_routing_table",
                     "dns_lookup",
                     "ping_host",
+                    "port_check",
+                    "traceroute",
+                    "lan_neighbors",
                     "search_knowledge",
                 }
             )

@@ -56,14 +56,13 @@ def main():
     assert "FAST =" in tiers and "CORE =" in tiers and "INTEGRATION =" in tiers and "DEVICE =" in tiers
     print("[PASS] test suite has explicit fast/core/integration/device feedback gates")
 
-    deploy = Path("deploy.sh").read_text(encoding="utf-8")
-    assert 'pip install -r requirements.txt' in deploy
+    deploy = Path("install.sh").read_text(encoding="utf-8")
+    assert 'pip install -q -r requirements.txt' in deploy
     assert "requirements.lock" not in deploy
     print("[PASS] installation resolves runtime dependencies on the target device")
 
-    package = Path("scripts/package_release.sh").read_text(encoding="utf-8")
     assert "data/" in Path(".gitignore").read_text().splitlines()
-    print("[PASS] crash-recovery journals are runtime state and cannot leak into source release archives")
+    print("[PASS] crash-recovery journals are runtime state and stay out of git")
 
     print("=" * 78)
     print("STEP 20.14.3 RUNTIME HARDENING PASSED")

@@ -64,8 +64,15 @@ def main():
     assert "num_ctx" not in payload["options"]
     assert payload["options"]["num_batch"] > 0
     assert payload["keep_alive"] == "30m"
+    # The Jetson profile answers without a hidden reasoning pass (about 4x faster).
+    assert payload["think"] is False
+    print("[PASS] default requests honor the Modelfile context, keep the model warm and skip thinking")
+
+    with patch.dict("os.environ", {"RAZAAI_THINK": "auto"}):
+        payload = _payload_for(OllamaClient(host="http://127.0.0.1:11434", model="raza-edge:4b-v3",
+                                            num_ctx=None, keep_alive="30m"))
     assert "think" not in payload
-    print("[PASS] default requests honor the Modelfile context and keep the model warm")
+    print("[PASS] RAZAAI_THINK=auto leaves thinking to the model's default")
 
     payload = _payload_for(
         OllamaClient(

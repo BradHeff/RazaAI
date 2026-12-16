@@ -3,7 +3,7 @@
 from pathlib import Path
 
 from app.agent.edge_router import EdgeIntentRouter
-from app.tui.session import parse_command
+from app.cli.commands import parse_command
 
 
 def main():
@@ -16,7 +16,7 @@ def main():
     assert command.action == "improve"
     assert command.topic == "NPS EAP WiFi troubleshooting"
     assert command.prompt is None
-    print("[PASS] /improve is a first-class TUI action, not prompt shorthand")
+    print("[PASS] /improve is a first-class CLI action, not prompt shorthand")
 
     agent = Path("app/agent/agent.py").read_text(encoding="utf-8")
     orchestrator = Path("app/selfops/orchestrator.py").read_text(encoding="utf-8")
@@ -30,12 +30,13 @@ def main():
     assert "Approve {improvement_id}" in agent
     print("[PASS] Python owns inspect -> plan -> stage -> verify orchestration")
 
-    tui = Path("app/tui/app.py").read_text(encoding="utf-8")
-    assert "def _improve_sync" in tui
-    assert 'command.action == "improve"' in tui
-    assert "run_self_improvement" in tui
-    assert "asyncio.to_thread(self._improve_sync" in tui
-    print("[PASS] improvement orchestration runs off the Textual event loop")
+    from app.agent.agent import RazaAgent
+    from app.cli.commands import AGENT_REPORTS
+    repl = Path("app/cli/repl.py").read_text(encoding="utf-8")
+    assert AGENT_REPORTS["improve"] == "run_self_improvement"
+    assert callable(getattr(RazaAgent, AGENT_REPORTS["improve"], None))
+    assert "report=AGENT_REPORTS[command.action], topic=command.topic" in repl
+    print("[PASS] /improve <topic> runs the controlled orchestration with its topic")
 
     router = EdgeIntentRouter(manager=object())
     route = router.route("how to fix nps issue with eap wifi?")

@@ -4,8 +4,6 @@ from .health import OperationalHealthEngine
 from .briefing import OperationalBriefingEngine
 from .files import ProjectFileBrowser
 from .improvement import SelfImprovementManager, ImprovementJob
-from .training import ModelTrainingManager, TrainingJob
-from .model_lifecycle import ModelLifecycleManager
 from .discovery import ImprovementDiscoveryEngine, ImprovementOpportunity
 
 __all__ = [
@@ -19,9 +17,6 @@ __all__ = [
     "ProjectFileBrowser",
     "SelfImprovementManager",
     "ImprovementJob",
-    "ModelTrainingManager",
-    "TrainingJob",
-    "ModelLifecycleManager",
     "ImprovementDiscoveryEngine",
     "ImprovementOpportunity",
 ]

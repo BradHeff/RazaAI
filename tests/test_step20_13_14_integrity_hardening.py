@@ -71,25 +71,16 @@ def main():
         assert manager._validate_command(["git", "status", "--short"])[1] == "status"
         print("[PASS] model-exposed Git runner cannot create/delete/rename branches")
 
-    service = Path("deploy/razaai-server.service").read_text(encoding="utf-8")
-    env = Path("deploy/razaai-server.env").read_text(encoding="utf-8")
-    jetson = Path("deploy/jetson-headless.sh").read_text(encoding="utf-8")
-    doctor = Path("app/doctor.py").read_text(encoding="utf-8")
-    assert "@PROJECT_ROOT@/@LAUNCHER@ web" in service
-    assert "RAZAAI_SERVER_HOST=127.0.0.1" in env
-    assert "change-me" not in env
-    assert "razaai-8g.conf" in jetson
-    assert "APPROVED_CODE_MODEL" in doctor
-    print("[PASS] clean deployment uses one .venv and the approved coder model everywhere")
+    install = Path("install.sh").read_text(encoding="utf-8")
+    override = Path("deploy/ollama-override.conf").read_text(encoding="utf-8")
+    assert "python3 -m venv .venv" in install and "razaai.conf" in install
+    assert "OLLAMA_HOST=127.0.0.1" in override
+    print("[PASS] clean installation uses one .venv and keeps Ollama on loopback")
 
     assert not Path("app/tools/app").exists()
-    from scripts.package_release import public_files
-    names = {str(p.relative_to(Path.cwd())) for p in public_files()}
-    assert ".raza-url-token" not in names
-    assert not any(n.startswith(("data/", "logs/", ".git/")) for n in names)
-    print(
-        "[PASS] duplicate nested tools tree removed; release script excludes local secret/state paths"
-    )
+    ignored = Path(".gitignore").read_text(encoding="utf-8").splitlines()
+    assert ".raza-url-token" in ignored and any(line.startswith("data") for line in ignored)
+    print("[PASS] duplicate nested tools tree removed; local secret/state paths stay out of git")
 
     from app.config import APP_VERSION, version_tuple
 

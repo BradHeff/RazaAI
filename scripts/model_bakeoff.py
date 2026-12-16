@@ -11,7 +11,7 @@ import time
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--profile", choices=("8g", "standard"), default="8g")
+    parser.add_argument("--profile", choices=("jetson", "8g"), default="jetson")
     parser.add_argument("--candidates", default="evals/bakeoff/candidates.json")
     parser.add_argument("--only", default="", help="comma-separated candidate names (includes disabled ones)")
     parser.add_argument("--all", action="store_true", help="include candidates marked disabled")

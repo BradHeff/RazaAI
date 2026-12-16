@@ -211,6 +211,9 @@ def test_pairs(files: list[str]) -> dict[str, set[str]]:
     return pairs
 
 
+test_pairs.__test__ = False  # a helper, not a test: keep pytest from collecting it
+
+
 # Search
 
 

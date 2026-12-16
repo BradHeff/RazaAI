@@ -46,6 +46,9 @@ class _FakeOllama(BaseHTTPRequestHandler):
         pass
 
 
+import unittest.mock as _mock
+
+
 def main():
     print("=" * 78)
     print("RazaAI Step 20.12.1 Coder Model Compatibility")
@@ -60,16 +63,22 @@ def main():
         assert (
             "thinking" in edge.capabilities() and "thinking" not in coder.capabilities()
         )
-        edge.chat([{"role": "user", "content": "hi"}])
-        coder.chat([{"role": "user", "content": "hi"}])
+        with _mock.patch.dict(os.environ, {"RAZAAI_THINK": "auto"}):
+            edge.chat([{"role": "user", "content": "hi"}])
+            coder.chat([{"role": "user", "content": "hi"}])
         edge_req, coder_req = _FakeOllama.seen[-2], _FakeOllama.seen[-1]
         assert "think" not in edge_req and "think" not in coder_req, (
             edge_req.keys(),
             coder_req.keys(),
         )
         print(
-            "[PASS] default requests preserve the model's own thinking setting"
+            "[PASS] RAZAAI_THINK=auto preserves the model's own thinking setting"
         )
+        edge.chat([{"role": "user", "content": "hi"}])
+        coder.chat([{"role": "user", "content": "hi"}])
+        edge_req, coder_req = _FakeOllama.seen[-2], _FakeOllama.seen[-1]
+        assert edge_req.get("think") is False and "think" not in coder_req, (edge_req, coder_req.keys())
+        print("[PASS] by default the Jetson turns thinking off, only for models that support it")
     finally:
         server.shutdown()
         OllamaClient._capabilities_cache.clear()
@@ -119,19 +128,16 @@ def main():
         server2.shutdown()
         OllamaClient._capabilities_cache.clear()
 
-    tui = Path("app/tui/app.py").read_text(encoding="utf-8")
-    assert "_active_model_label" in tui and 'f"{OLLAMA_MODEL}\\n"' not in tui
-    assert (
-        "session model: {active}" in tui and "conversation model: {OLLAMA_MODEL}" in tui
-    )
-    from app.tui.session import parse_command
+    cli = Path("app/cli/repl.py").read_text(encoding="utf-8")
+    assert 'getattr(client, "model", None) or config.OLLAMA_MODEL' in cli
+    from app.cli.commands import parse_command
 
     assert (
         parse_command("/model").action == "agent"
         and "/model" in parse_command("/help").message
     )
     print(
-        "[PASS] TUI header and status show the coder model when a coding session uses one"
+        "[PASS] the terminal banner and status show the model the session actually uses"
     )
 
     # The identity anchor names the answering model, and non-edge models get the full voice contract.
@@ -249,9 +255,9 @@ def main():
         assert f"num_batch {profile.batch}" in definition
         assert "temperature 0.2" in definition and "Brad Heffernan" in definition
         assert "Never claim a test passed without supplied evidence" in definition
-    assert "Qwen3-4B-Instruct-2507" in PROFILES["8g"].code_base
-    assert "7b-instruct-q4_K_M" in PROFILES["standard"].code_base
-    print("[PASS] generated coder definitions use each profile's model and memory limits")
+    jetson = PROFILES["jetson"]
+    assert jetson.code_base == jetson.base_model and jetson.code_model == jetson.model
+    print("[PASS] one model serves chat and code, so the Jetson never swaps weights")
     print("=" * 78)
     print("STEP 20.12.1 CODER MODEL COMPATIBILITY PASSED")
     print("=" * 78)

@@ -3,7 +3,7 @@
 from pathlib import Path
 
 from app.config import APP_VERSION
-from app.tui.session import parse_command
+from app.cli.commands import parse_command
 
 
 def main():
@@ -27,14 +27,13 @@ def main():
     assert "/improve auto" in help_result.message
     print("[PASS] /help exposes the complete adaptive improvement workflow")
 
-    tui = Path("app/tui/app.py").read_text(encoding="utf-8")
-    assert "def _improvement_signals_sync" in tui
-    assert "def _improvement_history_sync" in tui
-    assert 'command.action == "improvement_signals"' in tui
-    assert 'command.action == "improvement_history"' in tui
-    assert "asyncio.to_thread(self._improvement_signals_sync" in tui
-    assert "asyncio.to_thread(self._improvement_history_sync" in tui
-    print("[PASS] feedback reporting remains off the Textual event loop")
+    from app.agent.agent import RazaAgent
+    from app.cli.commands import AGENT_REPORTS
+    assert AGENT_REPORTS["improvement_signals"] == "improvement_signal_report"
+    assert AGENT_REPORTS["improvement_history"] == "improvement_history_report"
+    assert callable(getattr(RazaAgent, "improvement_signal_report", None))
+    assert callable(getattr(RazaAgent, "improvement_history_report", None))
+    print("[PASS] feedback signal and history commands reach the agent reports")
 
     from tests.run_offline import discover
     assert {'test_step20_7_1_feedback_commands_version', 'test_step20_7_0_feedback_loop'} <= set(discover())

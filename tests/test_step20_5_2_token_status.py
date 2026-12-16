@@ -39,17 +39,12 @@ def main():
     assert client.last_usage["context_window"] == 4096
     print("[PASS] Ollama prompt/output counters are retained authoritatively")
 
-    tui = Path("app/tui/app.py").read_text(encoding="utf-8")
-    assert 'with Horizontal(id="status")' in tui
-    assert 'id="status-left"' in tui
-    assert 'id="status-tokens"' in tui
-    assert "In {self._format_tokens" in tui
-    assert "Out {self._format_tokens" in tui
-    assert "Ctx {self._context_window()}" in tui  # Live window from Ollama
-    assert "_capture_last_usage()" in tui
-    print("[PASS] token usage is anchored on the right side of the fixed status bar")
+    cli = Path("app/cli/repl.py").read_text(encoding="utf-8")
+    assert 'usage.get("prompt_tokens")' in cli and "ctx" in cli  # bottom toolbar
+    assert "Last turn" in cli  # /status
+    print("[PASS] token usage shows in the bottom toolbar and /status")
 
-    session = Path("app/tui/session.py").read_text(encoding="utf-8")
+    session = Path("app/cli/commands.py").read_text(encoding="utf-8")
     agent = Path("app/agent/agent.py").read_text(encoding="utf-8")
     assert 'CommandResult(True, "improve", topic=topic)' in session
     assert "def run_self_improvement" in agent

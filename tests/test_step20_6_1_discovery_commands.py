@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from app.tui.session import parse_command
+from app.cli.commands import parse_command
 
 
 def main():
@@ -25,18 +25,18 @@ def main():
     print("[PASS] /help advertises discovery, auto-selection, and targeted improvement")
 
     agent = Path("app/agent/agent.py").read_text(encoding="utf-8")
-    tui = Path("app/tui/app.py").read_text(encoding="utf-8")
     discovery_source = Path("app/selfops/discovery.py").read_text(encoding="utf-8")
 
     assert "def discover_self_improvements" in agent
     assert "def run_auto_self_improvement" in agent
     assert "ImprovementDiscoveryEngine" in agent
     assert "self.run_self_improvement(selected.get(\"topic\"))" in agent
-    assert "def _discover_improvements_sync" in tui
-    assert "def _improve_auto_sync" in tui
-    assert 'command.action == "discover_improvements"' in tui
-    assert 'command.action == "improve_auto"' in tui
-    print("[PASS] TUI executes discovery and auto-improvement off the event loop")
+    from app.agent.agent import RazaAgent
+    from app.cli.commands import AGENT_REPORTS
+    assert AGENT_REPORTS["discover_improvements"] == "discover_self_improvements"
+    assert AGENT_REPORTS["improve_auto"] == "run_auto_self_improvement"
+    assert all(callable(getattr(RazaAgent, name, None)) for name in AGENT_REPORTS.values())
+    print("[PASS] the CLI runs discovery and auto-improvement as agent reports")
 
     assert "Discovery never edits source" in discovery_source
     assert "authority findings are manual-only" in discovery_source

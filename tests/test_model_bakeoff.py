@@ -9,14 +9,14 @@ import unittest
 from unittest.mock import patch
 
 # The 8 GB profile's memory gate is part of what is tested.
-os.environ["RAZAAI_PROFILE"] = "8g"
+os.environ["RAZAAI_PROFILE"] = "jetson"
 os.environ.setdefault("RAZAAI_STATE_DIR", tempfile.mkdtemp(prefix="razaai-bakeoff-test-"))
 
 from app.evaluation import bakeoff  # noqa: E402
 from app.profiles import get_profile  # noqa: E402
 from tests.fake_ollama import FakeOllama, bad_answer  # noqa: E402
 
-PROFILE = get_profile("8g")
+PROFILE = get_profile("jetson")
 CANDIDATE = bakeoff.Candidate("qwen3-4b-2507", "hf.co/x/y:Q4_K_M", "Qwen3 4B Instruct 2507 Q4_K_M", ("Qwen3",))
 
 
@@ -32,7 +32,7 @@ class CandidateTests(unittest.TestCase):
         self.assertTrue(all(c.tag.startswith("razaai-bakeoff-") for c in candidates))
         self.assertTrue(any(c.enabled for c in candidates))
         baseline = next(c for c in candidates if c.name == "qwen3-4b-2507")
-        self.assertEqual(baseline.source, PROFILE.base_model, "baseline must be the current 8g model")
+        self.assertEqual(baseline.source, PROFILE.base_model, "baseline must be the current Jetson model")
 
     def test_invalid_candidates_are_rejected(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -51,8 +51,8 @@ class CandidateTests(unittest.TestCase):
             calls.append(cmd)
             if cmd[1] == "create":
                 text = Path(cmd[-1]).read_text()
-                self.assertIn("PARAMETER num_ctx 4096", text)
-                self.assertIn("PARAMETER num_batch 128", text)
+                self.assertIn(f"PARAMETER num_ctx {PROFILE.context}", text)
+                self.assertIn(f"PARAMETER num_batch {PROFILE.batch}", text)
                 self.assertIn("RazaAI", text)
             return subprocess.CompletedProcess(cmd, 1 if cmd[1] == "show" else 0)
 
@@ -88,7 +88,7 @@ class EvaluationTests(unittest.TestCase):
         perf = report["performance"]
         self.assertEqual(perf["generation_tok_s"], 20.0)
         self.assertEqual(perf["prompt_tok_s"], 900.0)
-        self.assertEqual(perf["context_window"], 4096)
+        self.assertEqual(perf["context_window"], PROFILE.context)
         self.assertIsNotNone(report["cold_start_s"])
         self.assertTrue(all(body["options"].get("seed") == 3407 for body in chats[1:]),
                         "evaluation requests carry the fixed seed")
@@ -107,7 +107,7 @@ class EvaluationTests(unittest.TestCase):
             self.assertIn(case_id, failed)
         self.assertLess(report["score"], 60)
 
-    def test_oversized_model_fails_the_8g_memory_gate(self):
+    def test_oversized_model_fails_the_memory_gate(self):
         with FakeOllama(parameter_size="8.0B") as fake:
             report = bakeoff.evaluate_candidate(CANDIDATE, profile=PROFILE, host=fake.url, runs=1,
                                                 capability=False, log=quiet)

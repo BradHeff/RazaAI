@@ -189,13 +189,9 @@ def main():
 
     loop = Path("scripts/learning_loop.py").read_text(encoding="utf-8")
     assert "promote_eligible" in loop and "refresh_all" in loop and "ingest_all" in loop
-    headless = Path("deploy/jetson-headless.sh").read_text(encoding="utf-8")
-    assert "razaai-learning.timer" in Path("scripts/install-service.sh").read_text()
-    timer = Path("deploy/razaai-learning.timer").read_text(encoding="utf-8")
-    assert "OnCalendar" in timer
-    service = Path("deploy/razaai-learning.service").read_text(encoding="utf-8")
-    assert "MemoryMax" in service and "@LAUNCHER@ learn" in service
-    print("[PASS] nightly learning loop ships and is wired into deployment")
+    launcher = Path("app/launcher.py").read_text(encoding="utf-8")
+    assert "from scripts.learning_loop import main as learn" in launcher
+    print("[PASS] the learning loop ships and runs on demand with `raza learn`")
 
     print("=" * 78)
     print("STEP 20.15.2 OUTCOME LEARNING PASSED")

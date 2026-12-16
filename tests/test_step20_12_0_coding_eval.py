@@ -241,8 +241,32 @@ def main():
     # Assert config.CODE_MODEL == config.OLLAMA_MODEL
     agent_source = Path("app/agent/agent.py").read_text(encoding="utf-8")
     assert "OllamaClient(model=CODE_MODEL) if self.code_model_active" in agent_source
-    main_source = Path("app/main.py").read_text(encoding="utf-8")
-    assert "_restore_conversation_model" in main_source and "warm_model(model=OLLAMA_MODEL" in main_source
+    from types import SimpleNamespace
+    from app.main import _restore_conversation_model
+
+    calls = []
+
+    class SwitchingClient:
+        model = "qwen2.5-coder:3b"
+
+        def switch_model(self, model, unload_previous=True):
+            calls.append(("switch", model, unload_previous))
+            self.model = model
+
+        def warm(self, timeout):
+            calls.append(("warm", self.model, timeout))
+            return True
+
+    _restore_conversation_model(SimpleNamespace(client=SwitchingClient()))
+    assert calls == [
+        ("switch", config.OLLAMA_MODEL, True),
+        ("warm", config.OLLAMA_MODEL, 20.0),
+    ], calls
+    calls.clear()
+    unchanged = SwitchingClient()
+    unchanged.model = config.OLLAMA_MODEL
+    _restore_conversation_model(SimpleNamespace(client=unchanged))
+    assert calls == []
     print(
         "[PASS] RAZAAI_CODE_MODEL selects a coder model for coding sessions and the conversation model is re-warmed on exit"
     )

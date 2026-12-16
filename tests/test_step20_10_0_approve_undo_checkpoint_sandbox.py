@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from app.coding import WorkspaceCoworker
 from app.tools.workspace import WorkspaceManager
-from app.tui.session import parse_command
+from app.cli.commands import parse_command
 
 
 class _Planner:

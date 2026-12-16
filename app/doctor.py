@@ -10,7 +10,7 @@ import sys
 import urllib.request
 from pathlib import Path
 
-from .config import APP_VERSION, APPROVED_CODE_MODEL, BASE_DIR, CODE_MODEL, OLLAMA_HOST, OLLAMA_MODEL, SELFOPS_ENABLED, PROFILE, OLLAMA_NUM_CTX, OLLAMA_NUM_BATCH
+from .config import APP_VERSION, BASE_DIR, CODE_MODEL, OLLAMA_HOST, OLLAMA_MODEL, SELFOPS_ENABLED, PROFILE, OLLAMA_NUM_CTX, OLLAMA_NUM_BATCH
 from .connectivity import is_online, offline_reason
 from .runtime_health import memory_snapshot
 
@@ -53,17 +53,13 @@ def checks():
         tags = _ollama_json("/api/tags")
         names = {m.get("name") for m in tags.get("models", [])}
         out.append(_check("ollama", OK, f"reachable at {OLLAMA_HOST}; {len(names)} model(s)"))
-        coder_candidates = [m for m in names if str(m).startswith("raza-coder")]
-        if not code_model and coder_candidates:
-            out.append(_check("coding model", WARN, f"{coder_candidates[0]} is present but RAZAAI_CODE_MODEL is not set (raza-code would use {OLLAMA_MODEL})",
-                              f"add RAZAAI_CODE_MODEL={APPROVED_CODE_MODEL} to /etc/razaai/server.env and ~/.bashrc"))
         for label, model in (("conversation model", OLLAMA_MODEL), ("coding model", code_model or OLLAMA_MODEL)):
             if label == "coding model" and model == OLLAMA_MODEL:
                 continue
             present = model in names or any(str(n) == model + ":latest" for n in names)
             if not present:
                 out.append(_check(label, FAIL if label == "conversation model" else WARN, f"{model} not present",
-                                  f"{PROFILE.model} models"))
+                                  "raza models"))
                 continue
             try:
                 show = _ollama_json("/api/show", {"model": model})
@@ -73,7 +69,7 @@ def checks():
                 batch = next((l.split()[1] for l in params.splitlines() if l.strip().startswith("num_batch")), "?")
                 detail = f"{model}: num_ctx {ctx}, num_batch {batch}, capabilities {','.join(caps) or '?'}" + (f" (from {code_source})" if label == "coding model" else "")
                 status = OK if (ctx == str(OLLAMA_NUM_CTX) and batch == str(OLLAMA_NUM_BATCH)) else WARN
-                out.append(_check(label, status, detail, None if status == OK else f"{PROFILE.model} models (runtime requests use context {OLLAMA_NUM_CTX}, batch {OLLAMA_NUM_BATCH})"))
+                out.append(_check(label, status, detail, None if status == OK else f"raza models (runtime requests use context {OLLAMA_NUM_CTX}, batch {OLLAMA_NUM_BATCH})"))
             except Exception as exc:  # noqa: BLE001
                 out.append(_check(label, WARN, f"{model}: show failed ({exc})"))
         try:
@@ -81,9 +77,9 @@ def checks():
             loaded = [(m.get("name"), round((m.get("size") or 0) / 1e9, 1)) for m in ps.get("models", [])]
             if not loaded:
                 out.append(_check("loaded models", WARN, "none resident (first answer will wait for a load)",
-                                  "Start the selected launcher to warm the model"))
-            elif len(loaded) > 1 and PROFILE.name == "8g":
-                out.append(_check("loaded models", WARN, f"{loaded} — more than one resident on an 8 GB device",
+                                  "run raza once to load it"))
+            elif len(loaded) > 1:
+                out.append(_check("loaded models", WARN, f"{loaded}; more than one resident on an 8 GB device",
                                   "set OLLAMA_MAX_LOADED_MODELS=1 in the Ollama override"))
             else:
                 out.append(_check("loaded models", OK, f"{loaded[0][0]} ({loaded[0][1]} GB)"))
@@ -93,19 +89,23 @@ def checks():
         out.append(_check("ollama", FAIL, f"unreachable at {OLLAMA_HOST}: {exc}", "sudo systemctl restart ollama"))
 
     # Ollama runtime env (from the systemd override)
-    override = Path("/etc/systemd/system/ollama.service.d/razaai-8g.conf")
-    if PROFILE.name != "8g":
-        out.append(_check("ollama tuning", OK, "workstation profile; context and batch set per request"))
-    elif override.is_file():
+    override_dir = Path("/etc/systemd/system/ollama.service.d")
+    override = next((p for p in (override_dir / "razaai.conf", override_dir / "razaai-8g.conf") if p.is_file()), None)
+    if override is not None:
         text = override.read_text(encoding="utf-8", errors="replace")
         missing = [k for k in ("OLLAMA_FLASH_ATTENTION=1", "OLLAMA_KV_CACHE_TYPE=q8_0", "OLLAMA_NUM_PARALLEL=1",
                                "OLLAMA_MAX_LOADED_MODELS=1", "LLAMA_ARG_CACHE_RAM=0") if k not in text]
         out.append(_check("ollama tuning", OK if not missing else WARN,
                           "override present" + ("" if not missing else f"; missing {missing}"),
-                          None if not missing else "sudo cp deploy/ollama-override.conf /etc/systemd/system/ollama.service.d/override.conf && sudo systemctl daemon-reload && sudo systemctl restart ollama"))
+                          None if not missing else "sudo ./install.sh --ollama"))
+        exposed = any(line.strip().strip('"').startswith(("Environment=\"OLLAMA_HOST=0.0.0.0", "OLLAMA_HOST=0.0.0.0"))
+                      for line in text.splitlines())
+        if exposed:
+            out.append(_check("ollama exposure", WARN, "Ollama listens on every interface without authentication",
+                              "sudo ./install.sh --ollama (binds it to 127.0.0.1)"))
     else:
         out.append(_check("ollama tuning", WARN, "no systemd override (memory growth and swap risk on 8 GB)",
-                          "sudo deploy/jetson-headless.sh"))
+                          "sudo ./install.sh --ollama"))
 
     # Memory / swap
     snap = memory_snapshot()
@@ -151,7 +151,7 @@ def checks():
 
     # Connectivity
     online = is_online(refresh=True)
-    out.append(_check("internet", OK if online else WARN, "online" if online else f"offline ({offline_reason()}) — web tools answer 'offline' immediately; everything else works"))
+    out.append(_check("internet", OK if online else WARN, "online" if online else f"offline ({offline_reason()}); web tools answer 'offline' immediately and everything else works"))
 
     # Sandbox
     try:
@@ -165,15 +165,28 @@ def checks():
     except Exception as exc:  # noqa: BLE001
         out.append(_check("code sandbox", WARN, f"probe failed: {exc}"))
 
+    # Field network tools shell out to these system packages.
+    missing = []
+    if not (shutil.which("traceroute") or shutil.which("tracepath")):
+        missing.append("traceroute")
+    if not shutil.which("nmcli"):
+        missing.append("network-manager")
+    if not shutil.which("ip"):
+        missing.append("iproute2")
+    out.append(_check("field tools", OK if not missing else WARN,
+                      "traceroute, nmcli and ip found" if not missing else "missing packages: " + ", ".join(missing),
+                      None if not missing else "sudo apt install -y " + " ".join(missing)))
+
     # Services
-    for unit in ("ollama",):
-        command = ["systemctl"] + (["--user"] if unit == PROFILE.model else [])
-        st = _run(command + ["is-active", unit])
-        if st is None:
-            continue
-        active = st.stdout.strip()
-        out.append(_check(f"service {unit}", OK if active == "active" else WARN, active,
-                          None if active == "active" else f"systemctl {'--user ' if unit == PROFILE.model else ''}start {unit}"))
+    st = _run(["systemctl", "is-active", "ollama"])
+    if st is not None:
+        active = st.stdout.strip() or "unknown"
+        out.append(_check("service ollama", OK if active == "active" else WARN, active,
+                          None if active == "active" else "sudo systemctl start ollama"))
+    legacy = _run(["systemctl", "is-enabled", "razaai-server"])
+    if legacy is not None and legacy.stdout.strip() in {"enabled", "enabled-runtime"}:
+        out.append(_check("legacy service", WARN, "razaai-server (old HTTP service) is still enabled",
+                          "sudo systemctl disable --now razaai-server"))
 
     # Knowledge store
     manifest = BASE_DIR / "data" / "knowledge_manifest.json"
@@ -184,13 +197,15 @@ def checks():
             foreign = [k for k in (docs.keys() if isinstance(docs, dict) else []) if isinstance(k, str) and k.startswith("/") and not k.startswith(str(BASE_DIR))]
             out.append(_check("knowledge store", OK if not foreign else WARN,
                               f"{len(docs) if hasattr(docs, '__len__') else '?'} document(s) indexed" + (f"; {len(foreign)} from another machine" if foreign else ""),
-                              None if not foreign else "python3 -m scripts.ingest_knowledge"))
+                              None if not foreign else "raza learn"))
         except (ValueError, OSError) as exc:
-            out.append(_check("knowledge store", WARN, f"manifest unreadable: {exc}", "python3 -m scripts.ingest_knowledge"))
+            out.append(_check("knowledge store", WARN, f"manifest unreadable: {exc}", "raza learn"))
     else:
-        out.append(_check("knowledge store", WARN, "not built", "python3 -m scripts.ingest_knowledge"))
+        out.append(_check("knowledge store", WARN, "not built", "raza learn"))
 
-    out.append(_check("self-ops", OK, "locked" if not SELFOPS_ENABLED else "ENABLED (intended only on a workstation)"))
+    out.append(_check("self-ops", OK if not SELFOPS_ENABLED else WARN,
+                      "locked" if not SELFOPS_ENABLED else "ENABLED: RazaAI may change its own source",
+                      None if not SELFOPS_ENABLED else "unset RAZAAI_SELFOPS"))
     return out
 
 
@@ -198,7 +213,7 @@ def render(results):
     icons = {OK: "OK", WARN: "WARN", FAIL: "FAIL"}
     lines = [f"RazaAI doctor: v{APP_VERSION}"]
     for r in results:
-        lines.append(f" {icons[r['status']]} {r['name']:18} {r['detail']}")
+        lines.append(f" {icons[r['status']]:4} {r['name']:18} {r['detail']}")
         if r.get("fix"):
             lines.append(f"      fix: {r['fix']}")
     worst = FAIL if any(r["status"] == FAIL for r in results) else (WARN if any(r["status"] == WARN for r in results) else OK)

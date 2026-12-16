@@ -1,121 +1,146 @@
-"""Run a hardware profile without duplicating the application."""
+"""`raza`: the one command for RazaAI on the Jetson.
+
+    raza                     start a session in the current directory
+    raza "question"          start a session with a first message
+    raza -p "question"       print one answer and exit (scripts, pipes)
+    raza doctor              check the device, Ollama and the model
+    raza config              show effective settings without secrets
+    raza models [--from X]   build the `raza` model in Ollama
+    raza update              pull the latest code and dependencies
+    raza learn               review incident learning and refresh knowledge
+"""
 
 from __future__ import annotations
 
 import argparse
 import json
 import os
-from pathlib import Path
 import subprocess
+import sys
 import tempfile
+from pathlib import Path
 
-from .profiles import PROFILES
+from .profiles import JETSON
+
+SUBCOMMANDS = ("doctor", "config", "models", "update", "learn")
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 
-def configure(profile):
+def configure(profile=JETSON):
     """Set profile defaults before importing application modules."""
-    os.environ['RAZAAI_PROFILE'] = profile.name
-    root = Path(os.getenv('XDG_STATE_HOME', str(Path.home() / '.local/state'))) / profile.model
-    os.environ.setdefault('RAZAAI_STATE_DIR', str(root))
-    if profile.name == 'standard':
-        os.environ.setdefault('RAZAAI_SERVER_PORT', str(profile.port))
-        os.environ.setdefault('RAZAAI_SERVER_MAX_SESSIONS', str(profile.sessions))
-        os.environ.setdefault('RAZAAI_SERVER_TOKEN_FILE', str(root / 'server.token'))
+    os.environ["RAZAAI_PROFILE"] = profile.name
+    root = Path(os.getenv("XDG_STATE_HOME", str(Path.home() / ".local/state"))) / "razaai"
+    os.environ.setdefault("RAZAAI_STATE_DIR", str(root))
 
 
-def setup_models(profile, source=None):
-    """Create local model tags from public models or an existing fine-tune."""
+def setup_models(profile=JETSON, source=None, runner=subprocess.run):
+    """Create the `raza` tag from the profile's base model, a tag or a local GGUF."""
     from .config import OLLAMA_HOST
 
     env = dict(os.environ, OLLAMA_HOST=OLLAMA_HOST)
-    models = [(profile.model, source or profile.base_model, False),
-              (profile.code_model, profile.code_base, True)]
-    for tag, base, coding in models:
-        if any(c in base for c in '\n\r'):
-            raise ValueError('Model source must be a single tag or GGUF path')
-        local = Path(base).expanduser()
-        if local.is_file():
-            base = json.dumps(str(local.resolve()))
-        elif subprocess.run(['ollama', 'show', base], env=env, stdout=subprocess.DEVNULL,
-                            stderr=subprocess.DEVNULL).returncode:
-            subprocess.run(['ollama', 'pull', base], env=env, check=True)
-        text = profile.modelfile(base, coding=coding)
-        with tempfile.TemporaryDirectory(prefix='raza-model-') as temp:
-            path = Path(temp) / 'Modelfile'
-            path.write_text(text, encoding='utf-8')
-            subprocess.run(['ollama', 'create', tag, '-f', str(path)], env=env, check=True)
-        print(f'Ready: {tag}')
-
-
-def main(argv=None):
-    selector = argparse.ArgumentParser(add_help=False)
-    selector.add_argument('--profile', choices=PROFILES, default='standard')
-    selected, _ = selector.parse_known_args(argv)
-    profile = PROFILES[selected.profile]
-    parser = argparse.ArgumentParser(description='RazaAI terminal assistant for RTX workstations and Jetson 8 GB devices', parents=[selector])
-    commands = parser.add_subparsers(dest='command')
-    if profile.name == 'standard':
-        web = commands.add_parser('web', help='Start the workstation browser interface')
-        web.add_argument('--host', default=None)
-        web.add_argument('--port', type=int, default=None)
-        web.add_argument('--workspace', default=None)
-        commands.add_parser('token', help='Print the browser access token')
-    chat = commands.add_parser('chat', help='Open the terminal interface (default)')
-    mode = chat.add_mutually_exclusive_group()
-    mode.add_argument('--classic', action='store_true')
-    mode.add_argument('--tui', action='store_true')
-    chat.add_argument('--workspace', default=None)
-    code = commands.add_parser('code', help='Work on code in the terminal')
-    code.add_argument('directory', nargs='?', default='.', help='Project directory; defaults to the current directory')
-    code.add_argument('--classic', action='store_true')
-    commands.add_parser('learn', help='Review incident learning and refresh the knowledge index')
-    commands.add_parser('doctor', help='Check this profile and the device')
-    commands.add_parser('config', help='Show effective settings without secrets')
-    models = commands.add_parser('models', help='Download and build the profile models')
-    models.add_argument('--from', dest='source', help='Existing conversation model tag or local GGUF')
-    args = parser.parse_args(argv)
-    profile = PROFILES[args.profile]
-    configure(profile)
-    if args.command == 'models':
-        setup_models(profile, args.source)
-        return 0
-    from . import config
-    if args.command == 'config':
-        print(json.dumps({'profile': profile.name, 'model': config.OLLAMA_MODEL,
-                          'code_model': config.CODE_MODEL, 'context': config.OLLAMA_NUM_CTX,
-                          'batch': config.OLLAMA_NUM_BATCH, 'state': str(config.state_dir()),
-                          'interface': 'terminal',
-                          'web_available': profile.name == 'standard',
-                          'port': int(os.environ['RAZAAI_SERVER_PORT']) if profile.name == 'standard' else None}, indent=2))
-        return 0
-    if args.command == 'learn':
-        from scripts.learning_loop import main as learn
-        return learn()
-    if args.command == 'doctor':
-        from .doctor import main as doctor
-        return doctor()
-    if args.command in (None, 'chat', 'code'):
-        from .main import main as chat_main
-        options = ['--classic'] if getattr(args, 'classic', False) else []
-        if getattr(args, 'tui', False):
-            options.append('--tui')
-        workspace = args.directory if args.command == 'code' else getattr(args, 'workspace', None)
-        if workspace:
-            options += ['--workspace', workspace]
-        return chat_main(options)
-    from .server import resolve_token, serve
-    if args.command == 'token':
-        print(resolve_token())
-        return 0
-    print(f'Browser access token: run {profile.model} token in another terminal.')
-    serve(host=getattr(args, 'host', None) or os.getenv('RAZAAI_SERVER_HOST', '127.0.0.1'),
-          port=getattr(args, 'port', None) or int(os.environ['RAZAAI_SERVER_PORT']),
-          workspace_root=getattr(args, 'workspace', None))
+    base = source or profile.base_model
+    if any(c in base for c in "\n\r"):
+        raise ValueError("Model source must be a single tag or GGUF path")
+    local = Path(base).expanduser()
+    if local.is_file():
+        base = json.dumps(str(local.resolve()))
+    elif runner(["ollama", "show", base], env=env, stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL).returncode:
+        runner(["ollama", "pull", base], env=env, check=True)
+    with tempfile.TemporaryDirectory(prefix="raza-model-") as temp:
+        path = Path(temp) / "Modelfile"
+        path.write_text(profile.modelfile(base), encoding="utf-8")
+        runner(["ollama", "create", profile.model, "-f", str(path)], env=env, check=True)
+    print(f"Ready: {profile.model} (from {source or profile.base_model})")
+    if source:
+        print("Update MODEL_LINEAGE['raza'] in app/config.py so RazaAI describes this model correctly.")
     return 0
 
 
-if __name__ == '__main__':
+def update(runner=subprocess.run):
+    """Fast-forward the checkout and refresh Python dependencies."""
+    if not (PROJECT_ROOT / ".git").exists():
+        print(f"raza: {PROJECT_ROOT} is not a git checkout; reinstall with install.sh.", file=sys.stderr)
+        return 1
+    python = str(PROJECT_ROOT / ".venv/bin/python")
+    steps = [
+        ["git", "-C", str(PROJECT_ROOT), "pull", "--ff-only"],
+        [python, "-m", "pip", "install", "-q", "-r", str(PROJECT_ROOT / "requirements.txt")],
+        [python, "-m", "scripts.upgrade_cleanup"],
+    ]
+    for step in steps:
+        if runner(step, cwd=PROJECT_ROOT).returncode:
+            print(f"raza: '{' '.join(step[:4])} …' failed", file=sys.stderr)
+            return 1
+    print("RazaAI is up to date. Run `raza models` if the default model changed.")
+    return 0
+
+
+def show_config():
+    from . import config
+
+    print(json.dumps({
+        "profile": config.PROFILE.name,
+        "model": config.OLLAMA_MODEL,
+        "code_model": config.CODE_MODEL,
+        "base_model": config.PROFILE.base_model,
+        "context": config.OLLAMA_NUM_CTX,
+        "batch": config.OLLAMA_NUM_BATCH,
+        "keep_alive": config.OLLAMA_KEEP_ALIVE,
+        "think": os.getenv("RAZAAI_THINK", config.PROFILE.think),
+        "ollama": config.OLLAMA_HOST,
+        "state": str(config.state_dir()),
+        "home": str(PROJECT_ROOT),
+    }, indent=2))
+    return 0
+
+
+def _subcommand_parser():
+    parser = argparse.ArgumentParser(prog="raza", description=__doc__.split("\n\n")[0],
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("doctor", help="Check the device, Ollama and the model")
+    commands.add_parser("config", help="Show effective settings without secrets")
+    models = commands.add_parser("models", help="Build the raza model in Ollama")
+    models.add_argument("--from", dest="source", help="Ollama tag or local GGUF to build from")
+    commands.add_parser("update", help="Pull the latest code and dependencies")
+    commands.add_parser("learn", help="Review incident learning and refresh the knowledge index")
+    return parser
+
+
+def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if argv and argv[0] in ("-h", "--help"):
+        print(__doc__.strip())
+        return 0
+    if argv and argv[0] in ("-v", "--version"):
+        from .config import APP_VERSION
+
+        print(f"RazaAI {APP_VERSION}")
+        return 0
+    configure()
+    if not argv or argv[0] not in SUBCOMMANDS:
+        from .main import main as session_main
+
+        return session_main(argv)
+    args = _subcommand_parser().parse_args(argv)
+    if args.command == "models":
+        return setup_models(source=args.source)
+    if args.command == "update":
+        return update()
+    if args.command == "config":
+        return show_config()
+    if args.command == "learn":
+        from scripts.learning_loop import main as learn
+
+        return learn()
+    from .doctor import main as doctor
+
+    return doctor()
+
+
+if __name__ == "__main__":
     try:
         raise SystemExit(main())
     except (ValueError, FileNotFoundError, subprocess.CalledProcessError) as exc:
-        raise SystemExit(f'RazaAI: {exc}') from None
+        raise SystemExit(f"raza: {exc}") from None

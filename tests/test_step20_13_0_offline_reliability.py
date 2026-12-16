@@ -1,18 +1,13 @@
 """RazaAI:  offline reliability: calibrated token estimate that only tightens, connectivity probe gating web tools, resource guard, doctor, backup, deploy persistence."""
 
-import json
 import os
 import subprocess
-import sys
-import threading
-from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
 import app.context_budget as budget
 from app import connectivity
 from app.doctor import checks, render
-from app.server import RazaService, make_handler
 from app.tools.registry import ToolRegistry
 
 
@@ -116,35 +111,9 @@ def main():
         "[PASS] doctor reports every subsystem read-only, with a fix line for each failure"
     )
 
-    service = RazaService(agent_factory=lambda: None, token="t")
-    httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(service))
-    threading.Thread(target=httpd.serve_forever, daemon=True).start()
-    try:
-        import urllib.request
-
-        req = urllib.request.Request(
-            f"http://127.0.0.1:{httpd.server_port}/v1/doctor",
-            headers={"Authorization": "Bearer t"},
-        )
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            body = json.loads(resp.read())
-        assert "checks" in body and body["text"].startswith("RazaAI doctor")
-        env = dict(
-            os.environ,
-            RAZAAI_URL=f"http://127.0.0.1:{httpd.server_port}",
-            RAZAAI_TOKEN="t",
-        )
-        out = subprocess.run(
-            [sys.executable, "bin/raza", "doctor"],
-            env=env,
-            capture_output=True,
-            text=True,
-            timeout=60,
-        )
-        assert "RazaAI doctor" in out.stdout
-    finally:
-        httpd.shutdown()
-    print("[PASS] `raza doctor` fetches the full report from the service")
+    out = subprocess.run(["./raza", "doctor"], capture_output=True, text=True, timeout=120)
+    assert "RazaAI doctor" in out.stdout, out.stderr
+    print("[PASS] `raza doctor` prints the full report on the device")
 
     # Freshness phrasing routes to the web; local/conceptual phrasing does not.
     from app.agent.edge_router import EdgeIntentRouter
@@ -182,18 +151,14 @@ def main():
         assert _configured_code_model() == (CODE_MODEL, "environment")
     finally:
         os.environ.pop("RAZAAI_CODE_MODEL")
-    assert Path("scripts/package_release.sh").is_file()
     print(
-        "[PASS] time-anchored change questions reach the web; doctor finds the coder model from the service env; releases exclude machine-specific stores"
+        "[PASS] time-anchored change questions reach the web; doctor reports where the coder model setting came from"
     )
 
-    assert "99-razaai-bwrap.conf" not in Path("deploy/jetson-headless.sh").read_text(
-        encoding="utf-8"
-    )
     assert Path("scripts/backup.sh").is_file() and os.access(
         "scripts/backup.sh", os.X_OK
     )
-    print("[PASS] deploy persists the sandbox sysctl; backup/restore script ships")
+    print("[PASS] backup/restore script ships")
 
     print("=" * 78)
     print("STEP 20.13.0 OFFLINE RELIABILITY PASSED")

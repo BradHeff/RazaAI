@@ -66,7 +66,8 @@ class PersonaTests(unittest.TestCase):
     def test_native_thinking_is_an_independent_operator_choice(self):
         client = OllamaClient()
         with patch.dict(os.environ, {}, clear=True), patch.object(client, 'capabilities', return_value={'thinking'}):
-            self.assertEqual(client._think_field(), {})
+            # The Jetson answers directly by default; RAZAAI_THINK overrides it.
+            self.assertEqual(client._think_field(), {'think': False})
             for value, expected in [('auto', {}), ('1', {'think': True}), ('off', {'think': False}), ('high', {'think': 'high'})]:
                 os.environ['RAZAAI_THINK'] = value
                 self.assertEqual(client._think_field(), expected)

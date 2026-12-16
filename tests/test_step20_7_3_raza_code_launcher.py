@@ -1,9 +1,9 @@
-"""Raza-code launcher, TUI header, and version authority."""
+"""raza launcher, workspace banner, and version authority."""
 
 from pathlib import Path
 
 from app.config import APP_VERSION
-from app.tui.session import parse_command
+from app.cli.commands import parse_command
 
 
 def main():
@@ -14,27 +14,44 @@ def main():
     assert tuple(int(part) for part in APP_VERSION.split(".")) >= (20, 7, 2)
     print("[PASS] application version is at or beyond the 20.7.2 workspace milestone")
 
-    main_source = Path("app/main.py").read_text(encoding="utf-8")
-    assert '"--workspace"' in main_source
-    assert "RazaAgent(workspace_root=workspace_root)" in main_source
-    assert "run_tui(agent=agent)" in main_source
-    print("[PASS] app.main wires an explicit coding workspace into the agent/TUI")
+    import os
+    import subprocess
+    import tempfile
+    from app.main import resolve_workspace
 
-    launcher = Path("raza-code").read_text(encoding="utf-8")
-    assert 'WORKSPACE="$(pwd -P)"' in launcher
-    assert '--workspace "$WORKSPACE"' in launcher
-    assert "PYTHONPATH" in launcher
-    print("[PASS] raza-code launches RazaAI against the terminal working directory")
+    with tempfile.TemporaryDirectory() as project:
+        previous = os.getcwd()
+        os.chdir(project)
+        try:
+            assert resolve_workspace() == Path(project).resolve()
+        finally:
+            os.chdir(previous)
+        assert resolve_workspace(project) == Path(project).resolve()
+    home = os.getcwd()
+    os.chdir(Path.home())
+    try:
+        assert resolve_workspace() is None
+    finally:
+        os.chdir(home)
+    print("[PASS] raza uses the directory it starts in as the coding workspace (never $HOME or /)")
 
-    deploy = Path("deploy.sh").read_text(encoding="utf-8")
-    assert 'for launcher in razaai razaai-8g raza-code' in deploy
-    assert '$HOME/.local/bin/$launcher' in deploy
-    print("[PASS] deploy.sh installs the raza-code command")
+    launcher = Path("raza")
+    assert os.access(launcher, os.X_OK)
+    result = subprocess.run(["bash", "-n", str(launcher)], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    assert "-m app.launcher" in launcher.read_text(encoding="utf-8")
+    install = Path("install.sh").read_text(encoding="utf-8")
+    assert '$HOME/.local/bin/raza' in install
+    print("[PASS] install.sh puts the single raza command on PATH")
 
-    tui = Path("app/tui/app.py").read_text(encoding="utf-8")
-    assert "Workspace" in tui
-    assert 'workspace_root = getattr(self.agent, "workspace_root", None)' in tui
-    print("[PASS] active coding directory is rendered in the fixed TUI header")
+    from app.cli import render
+    from rich.console import Console
+    import io
+    buffer = io.StringIO()
+    Console(file=buffer, width=100, color_system=None).print(
+        render.banner(version=APP_VERSION, model="raza", context=8192, think="off", workspace="/srv/project"))
+    assert "/srv/project" in buffer.getvalue()
+    print("[PASS] the active coding directory is shown when the session starts")
 
     agent = Path("app/agent/agent.py").read_text(encoding="utf-8")
     assert "RAZAAI CODING WORKSPACE" in agent
@@ -46,7 +63,7 @@ def main():
 
     help_result = parse_command("/help")
     assert help_result.handled
-    assert "raza-code" in str(help_result.message)
+    assert "works in the directory you start it from" in str(help_result.message)
     print("[PASS] /help advertises coding coworker mode")
 
     print()

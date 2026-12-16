@@ -7,6 +7,7 @@ from .dns import dns_lookup, DNS_LOOKUP_DEFINITION, DNS_LOOKUP_METADATA
 from .ping import ping_host, PING_DEFINITION, PING_METADATA
 from .knowledge import search_knowledge, KNOWLEDGE_SEARCH_DEFINITION, KNOWLEDGE_SEARCH_METADATA
 from .result import ToolResult
+from .nettools import NETTOOLS
 from .execution import ToolDeadlineExceeded, tool_deadline
 from .web import (
     search_web,
@@ -98,15 +99,6 @@ from .improvement import (
     complete_self_improvement_no_change, COMPLETE_SELF_IMPROVEMENT_NO_CHANGE_DEFINITION, COMPLETE_SELF_IMPROVEMENT_NO_CHANGE_METADATA,
     promote_self_improvement, PROMOTE_SELF_IMPROVEMENT_DEFINITION, PROMOTE_SELF_IMPROVEMENT_METADATA,
     rollback_self_improvement, ROLLBACK_SELF_IMPROVEMENT_DEFINITION, ROLLBACK_SELF_IMPROVEMENT_METADATA,
-    prepare_model_training, PREPARE_MODEL_TRAINING_DEFINITION, PREPARE_MODEL_TRAINING_METADATA,
-    add_model_training_example, ADD_MODEL_TRAINING_EXAMPLE_DEFINITION, ADD_MODEL_TRAINING_EXAMPLE_METADATA,
-    model_training_status, MODEL_TRAINING_STATUS_DEFINITION, MODEL_TRAINING_STATUS_METADATA,
-    run_model_training, RUN_MODEL_TRAINING_DEFINITION, RUN_MODEL_TRAINING_METADATA,
-    stage_model_candidate, STAGE_MODEL_CANDIDATE_DEFINITION, STAGE_MODEL_CANDIDATE_METADATA,
-    verify_model_candidate, VERIFY_MODEL_CANDIDATE_DEFINITION, VERIFY_MODEL_CANDIDATE_METADATA,
-    model_candidate_status, MODEL_CANDIDATE_STATUS_DEFINITION, MODEL_CANDIDATE_STATUS_METADATA,
-    promote_model_candidate, PROMOTE_MODEL_CANDIDATE_DEFINITION, PROMOTE_MODEL_CANDIDATE_METADATA,
-    rollback_model_candidate, ROLLBACK_MODEL_CANDIDATE_DEFINITION, ROLLBACK_MODEL_CANDIDATE_METADATA,
     project_context_status, PROJECT_CONTEXT_STATUS_DEFINITION, PROJECT_CONTEXT_STATUS_METADATA,
     search_project_context, SEARCH_PROJECT_CONTEXT_DEFINITION, SEARCH_PROJECT_CONTEXT_METADATA,
 )
@@ -138,6 +130,10 @@ from .documents import (
 class ToolRegistry:
     def __init__(self, workspace_root=None):
         self.workspace = WorkspaceManager(workspace_root) if workspace_root is not None else None
+        # Callables notified as observer(event, name, payload) around each tool
+        # run: ("start", name, arguments) then ("end", name, ToolResult). The
+        # terminal uses this to show tool activity; it never changes a result.
+        self.observers = []
         self._tools={
             "get_system_info":{"function":get_system_info,"definition":SYSTEM_INFO_DEFINITION,"metadata":SYSTEM_INFO_METADATA},
             "get_network_interfaces":{"function":get_network_interfaces,"definition":NETWORK_INTERFACE_DEFINITION,"metadata":NETWORK_INTERFACE_METADATA},
@@ -285,18 +281,12 @@ class ToolRegistry:
             "complete_self_improvement_no_change": {"function":complete_self_improvement_no_change,"definition":COMPLETE_SELF_IMPROVEMENT_NO_CHANGE_DEFINITION,"metadata":COMPLETE_SELF_IMPROVEMENT_NO_CHANGE_METADATA},
             "promote_self_improvement": {"function":promote_self_improvement,"definition":PROMOTE_SELF_IMPROVEMENT_DEFINITION,"metadata":PROMOTE_SELF_IMPROVEMENT_METADATA},
             "rollback_self_improvement": {"function":rollback_self_improvement,"definition":ROLLBACK_SELF_IMPROVEMENT_DEFINITION,"metadata":ROLLBACK_SELF_IMPROVEMENT_METADATA},
-            "prepare_model_training": {"function":prepare_model_training,"definition":PREPARE_MODEL_TRAINING_DEFINITION,"metadata":PREPARE_MODEL_TRAINING_METADATA},
-            "add_model_training_example": {"function":add_model_training_example,"definition":ADD_MODEL_TRAINING_EXAMPLE_DEFINITION,"metadata":ADD_MODEL_TRAINING_EXAMPLE_METADATA},
-            "model_training_status": {"function":model_training_status,"definition":MODEL_TRAINING_STATUS_DEFINITION,"metadata":MODEL_TRAINING_STATUS_METADATA},
-            "run_model_training": {"function":run_model_training,"definition":RUN_MODEL_TRAINING_DEFINITION,"metadata":RUN_MODEL_TRAINING_METADATA},
-            "stage_model_candidate": {"function":stage_model_candidate,"definition":STAGE_MODEL_CANDIDATE_DEFINITION,"metadata":STAGE_MODEL_CANDIDATE_METADATA},
-            "verify_model_candidate": {"function":verify_model_candidate,"definition":VERIFY_MODEL_CANDIDATE_DEFINITION,"metadata":VERIFY_MODEL_CANDIDATE_METADATA},
-            "model_candidate_status": {"function":model_candidate_status,"definition":MODEL_CANDIDATE_STATUS_DEFINITION,"metadata":MODEL_CANDIDATE_STATUS_METADATA},
-            "promote_model_candidate": {"function":promote_model_candidate,"definition":PROMOTE_MODEL_CANDIDATE_DEFINITION,"metadata":PROMOTE_MODEL_CANDIDATE_METADATA},
-            "rollback_model_candidate": {"function":rollback_model_candidate,"definition":ROLLBACK_MODEL_CANDIDATE_DEFINITION,"metadata":ROLLBACK_MODEL_CANDIDATE_METADATA},
             "project_context_status": {"function":project_context_status,"definition":PROJECT_CONTEXT_STATUS_DEFINITION,"metadata":PROJECT_CONTEXT_STATUS_METADATA},
             "search_project_context": {"function":search_project_context,"definition":SEARCH_PROJECT_CONTEXT_DEFINITION,"metadata":SEARCH_PROJECT_CONTEXT_METADATA},
         }
+
+        for tool_name, (function, definition, metadata) in NETTOOLS.items():
+            self._tools[tool_name] = {"function": function, "definition": definition, "metadata": metadata}
 
         if self.workspace is not None:
             manager = self.workspace
@@ -383,7 +373,20 @@ class ToolRegistry:
         if name not in self._tools: raise ValueError(f"Unknown RazaAI tool: {name}")
         return self._tools[name]["metadata"]
     def list_tools(self): return [t["metadata"] for t in self._tools.values()]
-    def execute(self,name,arguments=None):
+    def _notify(self, event, name, payload):
+        for observer in list(getattr(self, "observers", ())):
+            try:
+                observer(event, name, payload)
+            except Exception:  # noqa: BLE001 - display hooks must never affect a tool
+                pass
+
+    def execute(self, name, arguments=None):
+        self._notify("start", name, dict(arguments or {}))
+        result = self._execute(name, arguments)
+        self._notify("end", name, result)
+        return result
+
+    def _execute(self,name,arguments=None):
         start=time.perf_counter()
         if name not in self._tools: return ToolResult(False,name,error=f"Unknown RazaAI tool: {name}",execution_time=time.perf_counter()-start)
         tool=self._tools[name]; meta=tool["metadata"]

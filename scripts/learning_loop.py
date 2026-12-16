@@ -50,8 +50,8 @@ def main() -> int:
     except ImportError:
         failed = True
         print(
-            "[learning-loop] embedding stack unavailable on this device; "
-            "run on the workstation: python3 -m scripts.ingest_knowledge"
+            "[learning-loop] embedding stack unavailable; reinstall the "
+            "requirements, then run: .venv/bin/python -m scripts.ingest_knowledge"
         )
     except Exception as exc:  # noqa: BLE001
         failed = True

@@ -19,11 +19,16 @@ def main():
     assert "python3\", \"-m\", \"py_compile" in coworker
     print("[PASS] success claims require post-write filesystem evidence and verification")
 
-    launcher = Path("raza-code").read_text(encoding="utf-8")
-    assert "import textual" in launcher
-    assert "RAZAAI_CODE_DEBUG" in launcher
-    assert 'exec "$PYTHON" -m app.launcher --profile "${RAZAAI_PROFILE:-standard}" chat --workspace "$WORKSPACE"' in launcher
-    print("[PASS] launcher selects a Textual-capable interpreter and exposes debug selection")
+    import shutil
+    import subprocess
+    import tempfile
+    with tempfile.TemporaryDirectory() as td:
+        copy = Path(td) / "raza"
+        shutil.copy2("raza", copy)
+        result = subprocess.run([str(copy)], capture_output=True, text=True, timeout=30)
+        assert result.returncode == 1
+        assert "not installed yet" in result.stderr and "install.sh" in result.stderr
+    print("[PASS] raza refuses to start outside an installed checkout and says how to install")
 
     print()
     print("=" * 78)

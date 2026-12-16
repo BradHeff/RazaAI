@@ -176,26 +176,64 @@ class OllamaClient:
         if expected and actual and actual.casefold() != str(expected).casefold():
             raise OllamaError(
                 f"Refusing to load {model}: quantization is {actual}, expected {expected}. "
-                f"Rebuild it with: {PROFILE.model} models"
+                "Rebuild it with: raza models"
             )
         return actual
 
+    # Approximate bits per weight for llama.cpp quantization families.
+    _QUANT_BITS = (
+        ("IQ1", 1.8), ("IQ2", 2.6), ("Q2", 3.0), ("IQ3", 3.5), ("Q3", 3.9),
+        ("IQ4", 4.5), ("Q4", 4.8), ("MXFP4", 4.3), ("Q5", 5.7), ("Q6", 6.6),
+        ("Q8", 8.5), ("F16", 16.0), ("BF16", 16.0), ("F32", 32.0),
+    )
+    _budget_ok = {}
+
+    @classmethod
+    def estimated_weight_bytes(cls, parameter_count, quantization):
+        quant = str(quantization or "").upper()
+        bits = next((b for prefix, b in cls._QUANT_BITS if quant.startswith(prefix)), None)
+        if parameter_count is None or bits is None:
+            return None
+        return int(float(parameter_count) * bits / 8)
+
     def validate_memory_budget(self):
-        """Reject oversized or unquantized models before loading an 8 GB device."""
-        if PROFILE.name != "8g":
+        """Refuse a model whose weights cannot fit next to the OS on an 8 GB Jetson.
+
+        The verdict is cached per model for the metadata TTL, so a normal turn
+        does not pay for an /api/show round trip.
+        """
+        key = (self.host, str(self.model))
+        now = time.monotonic()
+        with self._cache_lock:
+            checked = self._budget_ok.get(key)
+        if checked is not None and now - checked < self._MODEL_INFO_TTL_SECONDS:
             return
-        info = self.model_info(refresh=True)
+        try:
+            info = self.model_info()
+        except OllamaError as exc:
+            if getattr(exc, "http_code", None) == 404:
+                raise OllamaError(f"{self.model} is not installed in Ollama. Run `raza models`.") from exc
+            return  # Unreachable or odd metadata: the chat request reports the real fault.
+        except Exception:  # noqa: BLE001 - a probe must never break a request
+            return
         details = info.get("details") or {}
         count = (info.get("model_info") or {}).get("general.parameter_count")
         if not isinstance(count, (int, float)):
             match = re.fullmatch(r"([0-9.]+)\s*([BM])", str(details.get("parameter_size", "")).upper())
             count = float(match[1]) * (1e9 if match[2] == "B" else 1e6) if match else None
         quant = str(details.get("quantization_level") or "").upper()
-        if count is None or count > 4_500_000_000 or not quant.startswith(("Q4", "IQ4")):
+        size = self.estimated_weight_bytes(count, quant)
+        if size is None:
+            return  # No size metadata (e.g. a remote or test server): nothing to judge.
+        if size > PROFILE.max_weight_bytes:
+            shown = f"about {size / 1e9:.1f} GB"
             raise OllamaError(
-                "The 8g profile requires a model of at most 4.5B parameters in 4-bit quantization. "
-                "Run razaai-8g models or choose a compatible local model."
+                f"Refusing to load {self.model}: its weights are {shown} ({quant or 'unknown quantization'}), "
+                f"over the {PROFILE.max_weight_bytes / 1e9:.1f} GB this Jetson can hold. "
+                "Run `raza models` or choose a smaller or more quantized model."
             )
+        with self._cache_lock:
+            self._budget_ok[key] = now
 
     def loaded_models(self, timeout=5):
         request = urllib.request.Request(f"{self.host}/api/ps", method="GET")
@@ -205,6 +243,34 @@ class OllamaClient:
         except (urllib.error.URLError, urllib.error.HTTPError, json.JSONDecodeError, OSError):
             return set()
         return {str(item.get("name") or "") for item in data.get("models", []) if item.get("name")}
+
+    def warm(self, timeout=20.0):
+        """Load the model now so the first answer does not wait for it.
+
+        Sends the same load options as chat() (context and batch), otherwise
+        Ollama would reload the weights on the first real request.
+        Returns True when Ollama reports the model loaded.
+        """
+        self.validate_memory_budget()
+        options = {"num_batch": OLLAMA_NUM_BATCH}
+        if self.num_ctx is not None:
+            options["num_ctx"] = self.num_ctx
+        payload = {"model": self.model, "prompt": "", "stream": False,
+                   "keep_alive": self.keep_alive, "options": options}
+        request = urllib.request.Request(
+            f"{self.host}/api/generate",
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                response.read()
+        except urllib.error.HTTPError as exc:
+            raise _ollama_http_error(exc) from exc
+        except (urllib.error.URLError, OSError) as exc:
+            raise OllamaError(f"Unable to load {self.model} in Ollama at {self.host}: {exc}") from exc
+        return True
 
     def unload_model(self, model=None, timeout=60):
         """Explicitly unload a resident model before a Jetson model swap."""
@@ -235,7 +301,7 @@ class OllamaClient:
         if target == previous:
             if expected_quantization:
                 self.validate_model_quantization(target, expected_quantization)
-            return self.detect_context_window(fallback=self.last_usage.get("context_window") or 4096)
+            return self.detect_context_window(fallback=self.last_usage.get("context_window") or OLLAMA_NUM_CTX)
         if expected_quantization:
             self.validate_model_quantization(target, expected_quantization)
         if unload_previous:
@@ -246,7 +312,7 @@ class OllamaClient:
             "output_tokens": None,
             "context_window": self.num_ctx,
         }
-        return self.detect_context_window(fallback=4096)
+        return self.detect_context_window(fallback=OLLAMA_NUM_CTX)
 
     def capabilities(self, timeout=5):
         with self._cache_lock:
@@ -268,7 +334,7 @@ class OllamaClient:
 
     def _think_field(self):
         """Preserve model-default thinking unless the operator selects an override."""
-        mode = os.getenv("RAZAAI_THINK", "auto").strip().casefold()
+        mode = os.getenv("RAZAAI_THINK", PROFILE.think).strip().casefold()
         if mode in {"", "auto"}:
             return {}
         if mode not in {"1", "true", "yes", "on", "0", "false", "no", "off", "low", "medium", "high"}:

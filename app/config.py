@@ -6,11 +6,13 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 
 from .profiles import get_profile
 
-PROFILE = get_profile(os.getenv("RAZAAI_PROFILE", "standard"))
+PROFILE = get_profile(os.getenv("RAZAAI_PROFILE", "jetson"))
 OLLAMA_HOST = os.getenv("RAZAAI_OLLAMA_HOST", "http://127.0.0.1:11434").rstrip("/")
 OLLAMA_MODEL = os.getenv("RAZAAI_OLLAMA_MODEL", "").strip() or PROFILE.model
 APPROVED_CODE_MODEL = PROFILE.code_model
-APPROVED_CODE_QUANTIZATION = "Q4_K_M" if PROFILE.name == "8g" else None
+# The memory budget (OllamaClient.validate_memory_budget) is the authority on
+# what fits; no single quantization label is required.
+APPROVED_CODE_QUANTIZATION = None
 CODE_MODEL = os.getenv("RAZAAI_CODE_MODEL", "").strip() or APPROVED_CODE_MODEL
 CODE_MODEL_OVERRIDE_REJECTED = False
 
@@ -29,9 +31,14 @@ def positive_int(name: str, default: int) -> int:
 
 OLLAMA_NUM_CTX = positive_int("RAZAAI_OLLAMA_NUM_CTX", PROFILE.context)
 OLLAMA_NUM_BATCH = positive_int("RAZAAI_OLLAMA_NUM_BATCH", PROFILE.batch)
-if PROFILE.name == "8g" and (OLLAMA_NUM_CTX > PROFILE.context or OLLAMA_NUM_BATCH > PROFILE.batch):
-    raise ValueError("The 8g profile supports at most 4096 context tokens and a 128-token batch")
-OLLAMA_KEEP_ALIVE = os.getenv("RAZAAI_OLLAMA_KEEP_ALIVE", "5m").strip() or "5m"
+if OLLAMA_NUM_CTX > PROFILE.context or OLLAMA_NUM_BATCH > PROFILE.batch:
+    raise ValueError(
+        f"The Jetson build supports at most {PROFILE.context} context tokens "
+        f"and a {PROFILE.batch}-token batch"
+    )
+# A dedicated Jetson keeps its one model resident: reloading costs about five
+# seconds per question and repeated loads fragment the CMA pool.
+OLLAMA_KEEP_ALIVE = os.getenv("RAZAAI_OLLAMA_KEEP_ALIVE", "-1").strip() or "-1"
 _raw_window = os.getenv("RAZAAI_OLLAMA_CONTEXT_WINDOW", "").strip()
 OLLAMA_CONTEXT_WINDOW_OVERRIDE = (
     positive_int("RAZAAI_OLLAMA_CONTEXT_WINDOW", OLLAMA_NUM_CTX) if _raw_window else None
@@ -95,13 +102,12 @@ PRODUCT_FACTS = {
 # Underlying lineage per Ollama tag prefix; the identity anchor must describe
 # whichever model is actually answering.
 MODEL_LINEAGE = {
-    "razaai-8g": "Qwen3 4B Q4_K_M",
-    "razaai-coder": "Qwen2.5-Coder 7B Instruct Q4_K_M",
-    "razaai": "GLM-4 9B",
+    # The `raza` tag is rebuilt by `raza models`; keep this in step with
+    # app/profiles.py JETSON.base_model.
+    "raza": "Qwen3 4B Instruct 2507 Q4_K_M",
     "raza-edge": "Qwen3 4B Heretic Q4_K_M",
-    "raza-glm": "GLM-4 9B 0414 Q4_K_M",
     "raza-coder:qwen3-4b": "Qwen3 4B Instruct 2507 Q4_K_M",
-    "raza-coder:3b-v1": "Qwen2.5-Coder 3B Q4_K_M",
+    "raza-coder:3b-v1": "Qwen3 4B Instruct 2507 Q4_K_M",
     "raza-coder:3b": "Qwen2.5-Coder 3B Q4_K_M",
 }
 
@@ -109,7 +115,8 @@ MODEL_LINEAGE = {
 def model_lineage(tag: str | None) -> str:
     tag = str(tag or "")
     for prefix, lineage in sorted(MODEL_LINEAGE.items(), key=lambda kv: -len(kv[0])):
-        if tag.startswith(prefix):
+        # Match whole names: "raza" must not claim "razaai-bakeoff-gemma4".
+        if tag == prefix or tag.startswith(prefix + ":") or (":" in prefix and tag.startswith(prefix)):
             return lineage
     return tag or IDENTITY_FACTS["model"]
 
@@ -140,7 +147,7 @@ def state_dir() -> Path:
 
 # Application
 APP_NAME = "RazaAI"
-APP_VERSION = "20.16.0"
+APP_VERSION = "21.0.0"
 
 
 def version_tuple(value=None):

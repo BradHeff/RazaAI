@@ -79,14 +79,14 @@ def main():
         )
 
     assert captured["payload"]["stream"] is True
-    assert "think" not in captured["payload"]
+    assert captured["payload"].get("think") in (None, False)  # Jetson default: answer directly
     assert captured["payload"]["keep_alive"] == "30m"
     assert chunks == ["Check ", "RTP first."]
     assert result["message"]["content"] == "Check RTP first."
     print("[PASS] Ollama NDJSON chunks stream incrementally and reconstruct final answer")
 
     agent = Path("app/agent/agent.py").read_text(encoding="utf-8")
-    tui = Path("app/tui/app.py").read_text(encoding="utf-8")
+    cli = Path("app/cli/repl.py").read_text(encoding="utf-8")
     config = Path("app/config.py").read_text(encoding="utf-8")
 
     assert "compact_messages(" in agent
@@ -95,11 +95,9 @@ def main():
     assert "tools_for_turn is None" in agent
     print("[PASS] streaming is restricted to no-model-tool, non-web-grounding responses")
 
-    assert "call_from_thread" in tui
-    assert "StreamingMessage" in tui
-    assert "Generating" in tui
-    assert "asyncio.to_thread" in tui
-    print("[PASS] TUI streams on its UI thread while inference remains off-loop")
+    assert "def _on_stream" in cli and "on_stream" in cli
+    assert "Live(view" in cli
+    print("[PASS] the terminal streams the answer live while the agent keeps the main thread")
 
     assert "RAZAAI_OLLAMA_CONTEXT_WINDOW" in config
     assert "RAZAAI_OLLAMA_OUTPUT_RESERVE" in config

@@ -56,8 +56,6 @@ class SelfRepairManager:
         "app/memory/manager.py",
         "app/tools/memory.py",
         "app/selfops/improvement.py",
-        "app/selfops/training.py",
-        "app/selfops/model_lifecycle.py",
         "app/tools/improvement.py",
         "app/context/curated.py",
     }

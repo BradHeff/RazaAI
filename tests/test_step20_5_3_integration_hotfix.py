@@ -2,7 +2,7 @@
 
 from pathlib import Path
 from app.config import OLLAMA_CONTEXT_WINDOW
-from app.tui.session import parse_command
+from app.cli.commands import parse_command
 
 
 def main():
@@ -12,14 +12,14 @@ def main():
 
     assert isinstance(OLLAMA_CONTEXT_WINDOW, int) and OLLAMA_CONTEXT_WINDOW > 0
 
-    tui = Path("app/tui/app.py").read_text(encoding="utf-8")
-    import_line = next(
-        line for line in tui.splitlines()
-        if line.startswith("from ..config import")
-    )
-    assert "OLLAMA_CONTEXT_WINDOW" in import_line
-    assert 'id="status-tokens"' in tui
-    print("[PASS] TUI imports the context-window symbol used by token status")
+    import io
+    from types import SimpleNamespace
+    from rich.console import Console
+    from app.cli.repl import Session
+    agent = SimpleNamespace(messages=[], tools=None, client=None)
+    session = Session(agent, console=Console(file=io.StringIO()), workspace=None)
+    assert session._settings()["context"] == OLLAMA_CONTEXT_WINDOW
+    print("[PASS] the CLI status falls back to the configured context window")
 
     improve = parse_command("/improve NPS EAP WiFi troubleshooting")
     assert improve.handled

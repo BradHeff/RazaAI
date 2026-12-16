@@ -26,11 +26,12 @@ def main():
         assert capability in coworker
     print("[PASS] full coding-agent workflow is structurally present")
 
-    help_source = Path("app/tui/session.py").read_text(encoding="utf-8")
-    assert "multi-file changes" in help_source
-    assert "tests/builds" in help_source
-    assert "Git status/diff evidence" in help_source
-    print("[PASS] /help documents mature coding coworker capability")
+    from app.cli.commands import help_text
+    help_source = help_text()
+    assert "proposes a diff first" in help_source
+    assert "run the project's checks" in help_source
+    assert "/checkpoint" in help_source and "/undo" in help_source
+    print("[PASS] /help documents the coding coworker workflow")
 
     from tests.run_offline import discover
     assert {'test_step20_8_1_project_checks_git', 'test_step20_8_0_full_coding_workflow', 'test_step20_8_3_exact_patch_preservation'} <= set(discover())

@@ -179,14 +179,9 @@ def main():
     assert cw3.pending is None
     print("[PASS] repeated planner drift fails closed; unrelated files never reach /approve")
 
-    package_source = Path("scripts/package_release.py").read_text(encoding="utf-8")
-    assert "external_attr" in package_source and "executable mode mismatch" in package_source
-    for executable in (
-        "bin/raza", "raza-code", "razaai", "razaai-8g", "endpoint-install", "deploy.sh",
-        "deploy/jetson-headless.sh", "scripts/package_release.sh",
-    ):
+    for executable in ("raza", "install.sh", "scripts/backup.sh"):
         assert Path(executable).stat().st_mode & 0o111, executable
-    print("[PASS] release tooling fails closed if executable mode bits are not preserved")
+    print("[PASS] the launcher and installer keep their executable mode bits")
 
     print("=" * 78)
     print("STEP 20.15.1.4 CODING TARGET AUTHORITY PASSED")

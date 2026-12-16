@@ -1,33 +1,41 @@
-# Jetson and service setup
+# Jetson setup and upkeep
 
-## Jetson terminal
+RazaAI targets the Jetson Orin Nano Developer Kit with 8 GB of memory shared between the CPU and GPU. Install JetPack and Ollama first, then follow the install steps in the [README](../README.md#install).
 
-`razaai-8g` targets the Jetson Orin Nano Developer Kit with 8 GB shared memory. Install JetPack and Ollama first, then run:
+## Connecting
 
-```bash
-./deploy.sh 8g
-sudo deploy/jetson-headless.sh
-./razaai-8g
-```
-
-The Jetson version runs in the terminal. It has no browser or HTTP server. Use the terminal on the device or connect over SSH:
+Use the terminal on the device, or connect over SSH. With JetPack's USB device networking, the Jetson is usually `192.168.55.1` on the USB-C cable:
 
 ```bash
-ssh your-user@jetson-address
-razaai-8g
-# For a coding project:
-razaai-8g code ~/Projects/my-project
+ssh your-user@192.168.55.1
+raza
 ```
 
-Use `tmux` if you want the terminal session to survive a disconnected SSH connection. When JetPack's USB device networking is enabled, the Jetson commonly uses `192.168.55.1`. Confirm the address with `ip address`; USB configuration varies by image.
+Confirm the address with `ip address` if that does not answer; USB configuration varies by image. Use `tmux` if the session should survive a dropped connection.
+
+The Orin Nano's USB-C port carries data, not power. Use the board's own power supply and cooling. [NVIDIA hardware guide](https://docs.nvidia.com/jetson/orin-nano-devkit/user-guide/hardware_layout.html)
 
 ## Ollama memory settings
 
-`deploy/jetson-headless.sh` installs a dedicated Ollama service override and restarts Ollama. It enables flash attention, a quantized KV cache, one parallel request, and one resident model. RazaAI sends a 4,096-token context limit and a 128-token prompt batch in each inference request.
+`sudo ./install.sh --ollama` installs `deploy/ollama-override.conf` as `/etc/systemd/system/ollama.service.d/razaai.conf` and restarts Ollama. It sets:
 
-The 8 GB profile checks model metadata before loading. Models must have at most 4.5 billion parameters and use 4-bit quantization. Context, desktop use and other processes still affect available memory. These limits are not a measured guarantee of fit. Check `ollama ps`, `free -h`, and `tegrastats` during long conversations and while switching to coding. [Ollama memory guidance](https://docs.ollama.com/faq)
+| Setting | Why |
+| --- | --- |
+| `OLLAMA_HOST=127.0.0.1:11434` | Ollama answers only on the Jetson itself. Its API has no login, so it should not listen on the network. |
+| `OLLAMA_FLASH_ATTENTION=1`, `OLLAMA_KV_CACHE_TYPE=q8_0` | Halves the memory used by the conversation context |
+| `OLLAMA_NUM_PARALLEL=1`, `OLLAMA_MAX_LOADED_MODELS=1` | One request and one model in memory at a time |
+| `OLLAMA_CONTEXT_LENGTH=8192` | Matches the context RazaAI sends |
+| `OLLAMA_KEEP_ALIVE=-1` | Keeps the model loaded so answers start quickly |
 
-The runtime does not need PyTorch or a training environment. The setup script leaves power modes, swap, AppArmor, networking and desktop services unchanged. Optional console boot:
+RazaAI checks a model's size before loading it and refuses weights above about 4.6 GB. That is a guard, not a guarantee: the desktop, browsers and other processes also use memory. Watch `ollama ps`, `free -h` and `tegrastats` during long sessions. [Ollama memory guidance](https://docs.ollama.com/faq)
+
+To remove the settings, delete the override file, then run `sudo systemctl daemon-reload` and `sudo systemctl restart ollama`.
+
+## Power and boot
+
+`raza doctor` reports the power mode. MAXN SUPER gives the fastest answers on the Orin Nano Super. Set it with `sudo nvpmodel -m <id>` using the ID from `sudo nvpmodel -q --verbose`, and keep the board cooled.
+
+Booting to a console instead of the desktop frees several hundred megabytes:
 
 ```bash
 sudo systemctl set-default multi-user.target
@@ -35,50 +43,44 @@ sudo systemctl set-default multi-user.target
 sudo systemctl set-default graphical.target
 ```
 
-Use the board's supported power supply and cooling. The Orin Nano USB-C connector is for data, not power input. [NVIDIA hardware guide](https://docs.nvidia.com/jetson/orin-nano-devkit/user-guide/hardware_layout.html)
+## Optional packages
 
-Remove the Ollama override with `sudo rm /etc/systemd/system/ollama.service.d/razaai-8g.conf`, then reload systemd and restart Ollama. This restores its previous settings.
-
-## Workstation browser service
-
-The RTX version offers an optional browser and API. Start it with `razaai web`, or install a user service:
+`raza doctor` lists anything missing. The field tools use these system packages:
 
 ```bash
-scripts/install-service.sh standard
-razaai token
+sudo apt install -y bubblewrap traceroute network-manager iproute2
 ```
 
-Open `http://localhost:8420` and paste the token under Connection. The service installer creates `~/.config/razaai/server.env`. After editing settings:
+Bubblewrap isolates project checks during coding. NetworkManager provides `nmcli` for the Wi-Fi scan.
+
+## Upgrading from the older install
+
+Earlier releases ran a `razaai-server` HTTP service and an Ollama override that listened on every network interface. After installing this version:
 
 ```bash
-systemctl --user restart razaai
-journalctl --user -u razaai -f
-# Stop it and disable startup:
-systemctl --user disable --now razaai
+sudo systemctl disable --now razaai-server
+sudo ./install.sh --ollama
 ```
 
-User services start at login. To keep the service running after logout and start it at boot, enable lingering with `sudo loginctl enable-linger "$USER"`. Ollama must also start at boot.
+`systemctl cat razaai-server` shows the old unit file if you also want to delete it. `raza doctor` warns while the old service is enabled or no override is installed.
 
-For another computer, keep the API on loopback and use an SSH tunnel:
+`install.sh` copies the older Jetson profile state in `~/.local/state/razaai-8g` to `~/.local/state/razaai` the first time it runs. The old HTTP service kept its state in its project's `data/` folder instead; copy `memory`, `incidents`, `knowledge_promotions`, `coding_transactions` and `improvement_feedback` from there into `~/.local/state/razaai`. The knowledge index is never copied, because it stores the paths of the machine that built it. `install.sh` and `raza learn` rebuild it.
+
+## Updating
 
 ```bash
-ssh -L 8420:127.0.0.1:8420 your-user@workstation-address
+raza update   # git pull, Python dependencies and removal of retired files
+raza models   # only when the default model has changed
 ```
-
-Open `http://localhost:8420` on that computer. The bearer token grants authority over the assistant and its configured tools. Plain HTTP does not encrypt it; use a tunnel or TLS for remote access. This is a single-operator service, not separate user accounts.
-
-For a lightweight terminal client to the workstation service, run `./endpoint-install` from the source directory, set `RAZAAI_URL=http://localhost:8420` and `RAZAAI_TOKEN`, then run `raza`. That client only needs Python 3.8 or later.
 
 ## Backups and recovery
 
-Back up the profile state under `~/.local/state/razaai` or `~/.local/state/razaai-8g`, private files under `config/` and `knowledge/local/`, and model weights you cannot download again. The vector index can be rebuilt from its reference documents.
+Back up `~/.local/state/razaai`, private files under `config/` and `knowledge/local/`, and any model weights you cannot download again. The vector index can be rebuilt from its reference documents.
 
-`scripts/backup.sh backup` copies the default state locations and project data to a private backup directory. It respects `XDG_STATE_HOME`. If you override `RAZAAI_STATE_DIR`, back up that directory separately.
+`scripts/backup.sh backup` copies the state and project data to a private backup directory. It respects `XDG_STATE_HOME`. If you set `RAZAAI_STATE_DIR`, back up that directory separately.
 
-Use `razaai-8g doctor` to check the device. If memory is exhausted, stop competing workloads or unload an unused model with `ollama stop <model-tag>`.
+If memory runs out, stop competing workloads, close the desktop session or unload a stray model with `ollama stop <model-tag>`.
 
 ## Incident learning
 
-`razaai-8g learn` reviews validated incidents, updates confidence and refreshes the knowledge index. Run it after exiting the terminal, because the local vector store permits one process to open it at a time. Failures return a nonzero exit code.
-
-Workstation service installation also creates a disabled `razaai-learning.timer`. Only enable it if you can keep indexing separate from active retrieval. The timer runs daily at 02:30 with a short random delay. Both profiles share the knowledge index by default, so use one learning process at a time.
+`raza learn` reviews validated incidents, updates their confidence and refreshes the knowledge index. Run it when no `raza` session is open, because the local vector store allows one process at a time. Failures return a nonzero exit code.

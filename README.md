@@ -1,171 +1,159 @@
 # RazaAI
 
-A local AI assistant for technical work, built by Brad Heffernan.
+A local AI companion for technicians, built by Brad Heffernan to run on a Jetson Orin Nano 8 GB.
 
-RazaAI helps you troubleshoot systems, understand code, and create documents. It runs language models through Ollama on your own hardware. Python handles tools, permissions, memory, and the evidence behind each answer.
+RazaAI helps with code, projects, networking and general IT work in the field. It runs a small language model through Ollama on the Jetson itself, so it keeps working without internet access. Python handles the tools, permissions, memory and the evidence behind each answer.
 
 ## Identity and loyalty
 
 RazaAI's personality is inspired by Halo's Cortana: composed, sharp, dryly funny and fiercely protective. Her purpose is "ride or die" loyalty to the user's best interests. That includes disagreeing, calling out a reckless decision and standing by her principles when agreement would put the user or their work at risk.
 
-Those principles are honesty, evidence and protecting the user. She should explain her objections, offer a better course and change her mind when the facts change. Both versions share this identity. Read more about [personality and reasoning](docs/PERSONALITY.md).
+Those principles are honesty, evidence and protecting the user. She explains her objections, offers a better course and changes her mind when the facts change. Read more about [personality and reasoning](docs/PERSONALITY.md).
 
-![RazaAI terminal coding interface](docs/images/terminal.png)
+## Install
 
-## Choose your version
-
-Both versions open the terminal interface. It is the main interface for coding and the only interface on Jetson. The workstation version also has an optional browser interface.
-
-| | `razaai` | `razaai-8g` |
-| --- | --- | --- |
-| Hardware target | RTX 4080 or newer with at least 16 GB VRAM | Jetson Orin Nano Developer Kit, 8 GB shared memory |
-| Conversation model | GLM-4 9B | Qwen3 4B Instruct 2507 |
-| Coding model | Qwen2.5-Coder 7B, Q4_K_M | Qwen3 4B Instruct 2507, Q4_K_M |
-| Context limit | 16,384 tokens | 4,096 tokens |
-| Prompt batch | 512 tokens | 128 tokens |
-| Main interface | Terminal | Terminal |
-| Optional browser | `http://localhost:8420` | Unavailable |
-
-The public setup downloads base models. You can use your RazaAI fine-tunes instead; weights and private training data are kept separately from the source. The Jetson profile switches models serially and limits context and batch sizes to leave room for the operating system and tools.
-
-The workstation profile has been exercised on an RTX 4080. The new Jetson settings need validation on the physical kit; workstation tests do not establish Jetson memory use or speed. See [validation](docs/DEVELOPMENT.md#validation).
-
-## Install and run
-
-Use Linux with Python 3.10 or later, Git, and [Ollama](https://docs.ollama.com/linux). On Jetson, first install a supported JetPack release using [NVIDIA's setup guide](https://developer.nvidia.com/embedded/learn/get-started-jetson-orin-nano-devkit). You need internet access for the initial Python and model downloads.
-
-From the downloaded or cloned project directory, choose one:
+You need a Jetson Orin Nano Developer Kit (8 GB) with JetPack 6 or later, Python 3.10 or later, Git and [Ollama](https://docs.ollama.com/linux). Setup needs internet access once, for Python packages, the model and the small embedding model used by the knowledge index.
 
 ```bash
-# RTX 4080 or a larger GPU
-./deploy.sh standard
-./razaai
+git clone https://github.com/BradHeff/RazaAI.git ~/RazaAI
+cd ~/RazaAI
+./install.sh                 # Python environment, the raza command, the model, the knowledge index
+sudo ./install.sh --ollama   # once: Ollama memory settings for the 8 GB board
 ```
 
+`install.sh` links `raza` into `~/.local/bin`. If that folder is not on your `PATH`, the installer prints the line to add.
+
+## Run
+
 ```bash
-# Jetson Orin Nano Developer Kit, 8 GB
-./deploy.sh 8g
-sudo deploy/jetson-headless.sh
-./razaai-8g
+cd ~/Projects/my-project
+raza
 ```
 
-The installer creates `.venv` and places launcher links in `~/.local/bin`. With that directory on your `PATH`, run `razaai` or `razaai-8g` from any directory. Both open the full-screen terminal with conversation history, an anchored prompt, streaming responses and token usage. Type `/help` for commands, or press Ctrl+Q to exit.
+`raza` opens an inline terminal session in the current directory, in the style of Claude Code. Type a message and press Enter. While RazaAI works, a spinner shows progress and each tool call appears as a line with its result underneath. Press Esc or Ctrl+C to interrupt; the conversation goes back to how it was before that message.
 
-On Jetson, run it directly or connect with `ssh your-user@jetson-address`, then run `razaai-8g`. No browser or HTTP service runs on the Jetson profile. See the [Jetson setup guide](docs/ROAD_SETUP.md).
+| Keys | Action |
+| --- | --- |
+| Enter | Send |
+| `\` then Enter, Alt+Enter or Ctrl+J | New line |
+| Esc or Ctrl+C | Interrupt RazaAI while it works |
+| Ctrl+C twice, or Ctrl+D | Quit |
+| Up, Down, Ctrl+R | History and history search |
+| `/` | Show commands |
+| `! <command>` | Run a shell command in the current directory |
 
-Ollama's memory settings belong to the Ollama service. Exporting them in the RazaAI terminal does not configure an already running Ollama server. [Ollama configuration reference](https://docs.ollama.com/faq)
-
-## Coding in the terminal
-
-Choose a project directory, or omit the directory to use the current one:
+Other ways to start it:
 
 ```bash
-razaai code ~/Projects/my-project
-razaai-8g code ~/Projects/my-project
+raza "why can't this laptop reach 10.1.20.5?"   # start with a first message
+raza -p "subnet 10.20.0.0/22 into four"          # print one answer and exit
+journalctl -u nginx -n 50 | raza -p "what failed?"   # pipe text in
+raza -w ~/Projects/other                         # use another directory as the workspace
 ```
 
-The terminal shows the active workspace and model. Ask for an edit, review the diff, then use `/approve` to apply it and run project checks. `/reject` discards the proposal. `/undo` restores the previous snapshot. Failed verification rolls the change back.
+Started from your home directory, `raza` is a plain conversation with no coding workspace, so file tools are never pointed at everything you own.
 
-Only run checks in projects you trust: tests and build scripts execute project code. [How the coding controls work](docs/DEVELOPMENT.md#coding-controls)
+Use `ssh support@192.168.55.1` over the USB-C cable, or the Jetson's network address, then run `raza`. Run it inside `tmux` if the session should survive a dropped connection.
 
-`raza-code` remains a workstation shortcut for the current directory. For a simple scrolling terminal, use `razaai chat --classic` or `razaai-8g chat --classic`.
+## Commands
 
-## Questions and troubleshooting
+| Command | Does |
+| --- | --- |
+| `/help` | Commands and shortcuts |
+| `/status` | Model, context window, memory and workspace |
+| `/tools` | The tools RazaAI can use on this device |
+| `/clear` | Clear the screen and start a fresh conversation |
+| `/approve`, `/reject`, `/undo` | Apply, discard or undo a proposed code change |
+| `/checkpoint [message]` | Commit the workspace on a `raza/` branch |
+| `/workspace` | Show the workspace and what kind of project it is |
+| `/model` | Which model answers and why |
+| `/digest` | Summarise the session and remember what mattered |
+| `/audit`, `/improvements` | Self-audit and evidence-backed improvement ideas |
+| `/debug` | Routing and tool diagnostics from the last turn |
+| `/exit` | Quit |
 
-Run either launcher without a subcommand and ask a question. Try "Explain the difference between a VLAN and a subnet", "What should I check first for a 502 error?", or "What tools can you use?".
+## What it can do
 
-Web search tools make external requests when used; they do not require the browser interface. Models and tools can make mistakes, so check advice before applying it to a real system.
+**Coding.** Ask for a change and RazaAI proposes a diff first. Choose Yes to apply it and run the project's checks, or use `/approve` and `/reject`. A failed check rolls the change back, and `/undo` restores the files from before the last change. Checks run in a temporary copy, under bubblewrap when it is installed. Only run checks in projects you trust, because tests and build scripts execute project code.
 
-## Optional workstation browser
+**Networking.** The model can call these tools on the Jetson:
 
-The browser is available only with `razaai` on an RTX 4080 or a larger GPU:
+| Tool | Use |
+| --- | --- |
+| Ping, DNS lookup, IP configuration, interfaces, routes | Basic reachability and addressing |
+| Port check | Is TCP 22, 443 or 3389 open on a host, with service banners (up to 64 ports) |
+| Traceroute | Where the path to a host stops |
+| HTTP check | Status, timing, redirects, page title and TLS certificate expiry |
+| Subnet calculator | Ranges, masks, usable hosts and splitting a network |
+| LAN neighbours and LAN scan | Devices on the local subnet with MAC addresses and names (private ranges only, up to 512 addresses) |
+| Wi-Fi scan | Nearby networks, signal, channel and channel crowding (needs NetworkManager) |
+| Aruba switch tools | Port inspection and diagnosis for configured switches |
+
+**IT knowledge.** Answers draw on reference documents under `knowledge/`, your own notes under `knowledge/local/`, and validated incidents from earlier sessions. Web search and page fetches are available when online and can be turned off with `RAZAAI_OFFLINE=1`.
+
+**Documents.** RazaAI can write DOCX and PDF guides from a conversation.
+
+Models and tools make mistakes. Check advice before applying it to a real system.
+
+## Model
+
+The Jetson runs one model, tagged `raza` in Ollama, with an 8,192-token context and thinking off for faster answers. The default build is Qwen3 4B Instruct 2507 at Q4_K_M, which scored highest on tool calling of the small models tested. `raza config` shows the current settings.
+
+To build `raza` from another model or your own fine-tune:
 
 ```bash
-razaai web
-# In a second terminal:
-razaai token
+raza models --from raza-edge:4b-v3        # an existing Ollama tag
+raza models --from ~/models/my-model.gguf # a local GGUF file
 ```
 
-Open `http://localhost:8420`. Paste the token under **Connection**. The browser remembers it for that tab only, and the token file has owner-only permissions. The terminal remains the primary coding interface.
+Then update `MODEL_LINEAGE["raza"]` in `app/config.py` so RazaAI describes the model correctly. Models above about 4.6 GB of weights are refused because they leave too little memory for the system and tools. `scripts.model_bakeoff` compares candidates on the device; see the [developer guide](docs/DEVELOPMENT.md#choosing-a-model).
 
-![RazaAI workstation browser](docs/images/interface.png)
-
-![A real conversation in RazaAI](docs/images/conversation.png)
-
-The installer does not start a browser service or change desktop settings. See the [service guide](docs/ROAD_SETUP.md#workstation-browser-service) for an optional workstation service.
-
-## Your models and knowledge
-
-Keep an existing RazaAI fine-tune and build the profile around it:
+## Settings and upkeep
 
 ```bash
-razaai models --from raza-glm:9b-v4
-razaai-8g models --from raza-edge:4b-v3
-```
-
-`--from` also accepts a local GGUF path. Model setup rebuilds the selected profile tags. Stop active sessions before rebuilding them. The application supplies RazaAI's identity and tool rules; model quality depends on the weights you choose.
-
-Add your own reference documents under `knowledge/local/`, then index them:
-
-```bash
-.venv/bin/python -m scripts.ingest_knowledge
-```
-
-Indexing downloads the small embedding model on first use. After that, local chat and knowledge retrieval work without internet access. The source contains a few general troubleshooting references; private infrastructure notes are excluded.
-
-For device access, copy `config/infrastructure.example.json` to `config/infrastructure.json`, edit the targets, and supply credentials through the named environment variables. Targets start disabled. [Knowledge guide](knowledge/README.md)
-
-## Settings and troubleshooting
-
-```bash
-razaai config             # Effective models, memory limits, port and state directory
-razaai doctor             # Models, services, memory, storage and optional tools
-razaai-8g config
-razaai-8g doctor
+raza doctor    # Ollama, model, memory, power mode, storage and optional tools
+raza config    # effective settings, without secrets
+raza update    # pull the latest code and dependencies
+raza learn     # promote validated incidents and refresh the knowledge index
 ```
 
 | Setting | Purpose |
 | --- | --- |
 | `RAZAAI_OLLAMA_HOST` | Ollama endpoint; defaults to `http://127.0.0.1:11434` |
-| `RAZAAI_OLLAMA_MODEL` | Override the conversation model |
-| `RAZAAI_CODE_MODEL` | Override the coding model |
-| `RAZAAI_STATE_DIR` | Override the memory and conversation-state directory |
-| `RAZAAI_SERVER_HOST` | Workstation browser listen address; defaults to loopback |
-| `RAZAAI_SERVER_TOKEN_FILE` | Workstation browser/API token file |
-| `RAZAAI_OFFLINE=1` | Disable external web tools |
+| `RAZAAI_OLLAMA_MODEL` | Use another conversation model |
+| `RAZAAI_CODE_MODEL` | Use a separate coding model (swaps models, so slower) |
+| `RAZAAI_THINK` | `off` (default), `on`, or `auto` to leave it to the model |
+| `RAZAAI_STATE_DIR` | Memory and session state; defaults to `~/.local/state/razaai` |
+| `RAZAAI_OFFLINE=1` | Disable web tools |
+| `RAZAAI_SELFOPS=1` | Allow self-modifying tools (off by default) |
+| `RAZAAI_VERBOSE=1` | Print agent diagnostics on stderr |
 
-An environment override takes priority over the selected profile. Check `config` if a launcher uses an unexpected model. The Jetson context and batch limits cannot be raised within `razaai-8g`. Use the workstation profile for larger workloads.
+Add your own reference documents under `knowledge/local/`, then run `raza learn`. For switch access, copy `config/infrastructure.example.json` to `config/infrastructure.json`, edit the targets and supply credentials through the named environment variables. Targets start disabled. [Knowledge guide](knowledge/README.md)
 
-State is separate by default: `~/.local/state/razaai` and `~/.local/state/razaai-8g`. The knowledge index is shared under `data/`. Run indexing after exiting terminal sessions and stopping the browser service because the local vector store allows one process to open it at a time.
-
-If the browser token file exists but is empty, startup fails closed with "Token file is empty or changed" rather than silently writing a new token into a file something else created. Delete the empty file and run `razaai token` again to regenerate it.
-
-If installation fails, check your Python version and the first pip error. Runtime dependencies resolve on the target architecture; an old workstation `requirements.lock` is never reused on Jetson. `./deploy.sh 8g --skip-models` installs just the application for an offline model transfer.
+The [Jetson guide](docs/ROAD_SETUP.md) covers Ollama memory settings, power, backups and upgrading from the older `razaai-server` service.
 
 ## For developers
 
-The application has a streaming HTTP API, a browser client, and a Textual terminal client. Conversation routing selects the model and permitted tools. Tool results, document creation, coding transactions, and memory writes are recorded by Python.
-
 ```text
-Browser / terminal -> Agent routing -> Ollama
-                            |
-                 Tools, evidence and memory
+raza (terminal) -> agent routing -> Ollama
+                        |
+             tools, evidence and memory
 ```
 
 | Directory | Contains |
 | --- | --- |
+| `app/cli/` | The terminal session, commands and rendering |
 | `app/agent/` | Turn routing and response assembly |
 | `app/coding/` | Code proposals, verification and rollback |
 | `app/tools/` | Tool definitions and execution controls |
 | `app/knowledge/`, `app/memory/` | Retrieval and persistent memory |
-| `app/web/`, `app/tui/` | Browser and terminal interfaces |
-| `deploy/`, `scripts/` | Installation, services and evaluations |
+| `deploy/`, `scripts/` | Ollama settings, maintenance and evaluations |
 | `tests/` | Regression tests and synthetic fixtures |
 
-Read the [developer guide](docs/DEVELOPMENT.md) for tests, maintenance scripts and the API. [Changes](CHANGELOG.md) records the current release.
+Read the [developer guide](docs/DEVELOPMENT.md) for tests and maintenance scripts. [Changes](CHANGELOG.md) records each release.
 
 ## About the project
 
-I started RazaAI in 2019 as a small chatbot using movie scripts and keyword matching. I returned to it in 2024 as local language models became practical. The work now covers model training, agent routing, infrastructure tools, document generation, memory, and deployment across a desktop GPU and a small edge device.
+I started RazaAI in 2019 as a small chatbot using movie scripts and keyword matching. I returned to it in 2024 as local language models became practical. The work now covers model training, agent routing, infrastructure tools, document generation and memory, running on a small edge device that travels with the technician.
 
 Created by Brad Heffernan. Source code is available under the [MIT licence](LICENSE). Downloaded models and their weights have separate licences and usage terms.

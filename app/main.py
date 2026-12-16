@@ -1,186 +1,133 @@
+"""Start a RazaAI session: interactive in a terminal, or one answer for scripts."""
+
+from __future__ import annotations
+
 import argparse
+import io
+import os
 import sys
-import threading
-import time
+from contextlib import redirect_stdout
 from pathlib import Path
 
-from .agent import RazaAgent
-from .ollama_client import OllamaError
-from .config import APP_NAME, APP_VERSION, CODE_MODEL, OLLAMA_MODEL, SELFOPS_ENABLED
-from .runtime_health import format_memory_line
+
+def resolve_workspace(path=None) -> Path | None:
+    """The directory RazaAI may read and change. Defaults to the current one.
+
+    Starting in the home directory or the filesystem root gives a conversation
+    without a coding workspace, so file tools are never rooted over everything.
+    """
+    root = Path(path or os.getcwd()).expanduser().resolve()
+    if not root.is_dir():
+        raise SystemExit(f"raza: workspace is not a directory: {root}")
+    if path is None and (root == Path.home().resolve() or root == Path(root.anchor)):
+        return None
+    return root
 
 
-class ResponseIndicator:
-    """Animated terminal indicator shown while RazaAI is responding in classic mode."""
-
-    FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
-
-    def __init__(self):
-        self.running = False
-        self.thread = None
-
-    def start(self):
-        self.running = True
-        self.thread = threading.Thread(target=self._animate, daemon=True)
-        self.thread.start()
-
-    def stop(self):
-        self.running = False
-        if self.thread:
-            self.thread.join(timeout=1)
-        sys.stdout.write("\r\033[K")
-        sys.stdout.flush()
-
-    def _animate(self):
-        frame = 0
-        while self.running:
-            sys.stdout.write(f"\rThinking {self.FRAMES[frame % len(self.FRAMES)]}")
-            sys.stdout.flush()
-            frame += 1
-            time.sleep(0.1)
+# Piped text shares an 8K context with the prompt, history and tool schemas.
+PIPED_INPUT_LIMIT = 12_000
 
 
-def print_banner():
-    RESET = "\033[0m"
-    BOLD = "\033[1m"
-    DARK_GREEN = "\033[38;5;28m"
-    DIM = "\033[2m"
-    art = ["  ▄▟█▙▄  ", " ▐█╋╋╋█▌ ", " ▐█╋●╋█▌ ", "  ▀▜█▛▀  "]
+def combine_piped_input(prompt: str, piped: str) -> str:
+    """Join a prompt with text piped into `raza`, like `cmd | claude -p "why?"`.
 
-    print()
-    print(f"{DARK_GREEN}{art[0]}{RESET}   {BOLD}{APP_NAME}{RESET} v{APP_VERSION}")
-    shown_model = OLLAMA_MODEL if CODE_MODEL == OLLAMA_MODEL else f"{OLLAMA_MODEL} · code: {CODE_MODEL}"
-    print(f"{DARK_GREEN}{art[1]}{RESET}   {shown_model}")
-    print(f"{DARK_GREEN}{art[2]}{RESET}   {DIM}Tools: Enabled · Backend: Ollama{RESET}")
-    selfops = "Self-ops: ENABLED" if SELFOPS_ENABLED else "Self-ops: locked"
-    print(f"{DARK_GREEN}{art[3]}{RESET}   {DIM}Documents: DOCX / PDF · {selfops}{RESET}")
-    print()
-    print(f"  {DIM}{format_memory_line()}{RESET}")
-    print(f"  {DIM}Type /exit to quit{RESET}")
-    print()
+    Long input keeps its end, where logs and stack traces usually fail.
+    """
+    piped = (piped or "").strip()
+    if not piped:
+        return prompt
+    if len(piped) > PIPED_INPUT_LIMIT:
+        piped = "[earlier input cut]\n" + piped[-PIPED_INPUT_LIMIT:]
+    if not prompt:
+        return piped
+    return f"{prompt}\n\n```\n{piped}\n```"
 
 
-def classic_main(agent=None):
-    """Original scrolling CLI retained for SSH/debugging and non-interactive use."""
-    agent = agent or RazaAgent()
-    print_banner()
+def _read_stdin(wait=None) -> str:
+    """Read piped stdin; with `wait` seconds, return "" if nothing arrives."""
+    if wait is not None:
+        import select
 
-    while True:
         try:
-            user_input = input("You: ").strip()
-        except (KeyboardInterrupt, EOFError):
-            print("\nGoodbye.")
-            break
-
-        if not user_input:
-            continue
-        if user_input.lower() in {"/exit", "/quit", "/bye"}:
-            print("Goodbye.")
-            break
-
-        indicator = ResponseIndicator()
-        indicator.start()
-        try:
-            response = agent.ask(user_input)
-        except OllamaError as exc:
-            indicator.stop()
-            print(f"\n[RazaAI Error] {exc}\n")
-            continue
-        except Exception as exc:
-            indicator.stop()
-            print(f"\n[RazaAI Agent Error] {exc}\n")
-            continue
-        finally:
-            indicator.stop()
-
-        print(f"\nRazaAI: {response}\n")
+            ready, _, _ = select.select([sys.stdin], [], [], wait)
+        except (ValueError, OSError):  # not a selectable stream
+            ready = [sys.stdin]
+        if not ready:
+            return ""
+    return sys.stdin.read()
 
 
-def _parser():
-    parser = argparse.ArgumentParser(description="RazaAI terminal client")
-    mode = parser.add_mutually_exclusive_group()
-    mode.add_argument(
-        "--classic",
-        action="store_true",
-        help="Use the original scrolling terminal interface.",
-    )
-    mode.add_argument(
-        "--tui",
-        action="store_true",
-        help="Force the full-screen anchored terminal interface.",
-    )
-    parser.add_argument(
-        "--workspace",
-        metavar="PATH",
-        help=(
-            "Enable coding-workspace coworker mode rooted at PATH. "
-            "All workspace file tools are constrained to this directory."
-        ),
-    )
-    return parser
+def _restore_conversation_model(agent):
+    """Put the conversation model back if a coding turn switched models."""
+    from .config import OLLAMA_MODEL
 
-
-def main(argv=None):
-    args = _parser().parse_args(argv)
-
-    workspace_root = None
-    if args.workspace:
-        workspace_root = Path(args.workspace).expanduser().resolve()
-        if not workspace_root.exists() or not workspace_root.is_dir():
-            raise SystemExit(f"RazaAI coding workspace is not a directory: {workspace_root}")
-
-    agent = RazaAgent(workspace_root=workspace_root)
-
-    # Broker-driven coding can occur inside a normal conversation,
-    # so restore the conversation model on exit whenever the active model changed.
-    import atexit
-
-    def _restore_conversation_model():
-        try:
-            client = getattr(agent, "client", None)
-            if client is None or getattr(client, "model", None) == OLLAMA_MODEL:
-                return
-            switcher = getattr(client, "switch_model", None)
-            if callable(switcher):
-                switcher(OLLAMA_MODEL, unload_previous=True)
-            else:
-                client.model = OLLAMA_MODEL
-            from .server import warm_model
-            # The default warm timeout (300s) would stall shutdown
-            # for minutes on a wedged Ollama; 20s restores the model or gives up.
-            result = warm_model(model=OLLAMA_MODEL, timeout=20.0)
-            print(f"[Model] Restored {OLLAMA_MODEL}: {'ok' if result['loaded'] else result['error']}")
-        except Exception:  # noqa: BLE001 - exit cleanup must never block shutdown
-            pass
-
-    atexit.register(_restore_conversation_model)
-
-    # Piped/non-interactive sessions should never try to take over the terminal.
-    interactive = sys.stdin.isatty() and sys.stdout.isatty()
-    if args.classic or (not interactive and not args.tui):
-        classic_main(agent=agent)
+    client = getattr(agent, "client", None)
+    if client is None or getattr(client, "model", None) == OLLAMA_MODEL:
         return
-
     try:
-        from .tui.app import run_tui
-    except ImportError as exc:
-        if args.tui:
-            print(
-                "RazaAI TUI requires Textual. Install project requirements or run "
-                "`pip install textual`, then try again.\n"
-                f"Import error: {exc}"
-            )
-            raise SystemExit(2) from exc
+        switcher = getattr(client, "switch_model", None)
+        if callable(switcher):
+            switcher(OLLAMA_MODEL, unload_previous=True)
+        else:
+            client.model = OLLAMA_MODEL
+        warm = getattr(client, "warm", None)
+        if callable(warm):
+            # 20 s restores the model or gives up; a wedged Ollama must not stall exit.
+            warm(timeout=20.0)
+    except Exception:  # noqa: BLE001 - exit cleanup must never block shutdown
+        pass
 
-        print(
-            "[RazaAI] Textual is not installed; falling back to classic mode. "
-            "Run `pip install textual` to enable the full-screen interface.\n"
-        )
-        classic_main(agent=agent)
-        return
 
-    run_tui(agent=agent)
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(prog="raza", description="RazaAI terminal session")
+    parser.add_argument("-p", "--print", dest="print_mode", action="store_true",
+                        help="Answer the prompt on stdout and exit")
+    parser.add_argument("-w", "--workspace", metavar="DIR", help="Project directory (default: current directory)")
+    parser.add_argument("prompt", nargs="*", help="Optional first message")
+    args = parser.parse_args(argv)
+
+    workspace = resolve_workspace(args.workspace)
+    prompt = " ".join(args.prompt).strip()
+    interactive = sys.stdin.isatty() and sys.stdout.isatty()
+    if not sys.stdin.isatty():
+        # With a prompt, an idle stdin (such as `ssh host raza -p "..."`) is not
+        # input: wait briefly instead of blocking until EOF.
+        prompt = combine_piped_input(prompt, _read_stdin(wait=1.0 if prompt else None))
+
+    from .agent import RazaAgent
+    from .config import state_dir
+
+    def factory():
+        # The agent logs start-up diagnostics on stdout; keep the terminal and
+        # `-p` output clean unless RAZAAI_VERBOSE asks for them on stderr.
+        captured = io.StringIO()
+        with redirect_stdout(captured):
+            agent = RazaAgent(workspace_root=workspace)
+        if os.getenv("RAZAAI_VERBOSE") and captured.getvalue().strip():
+            sys.stderr.write(captured.getvalue())
+        return agent
+
+    if args.print_mode or not interactive:
+        if not prompt:
+            print("raza: nothing to answer. Pass a prompt or pipe one in.", file=sys.stderr)
+            return 2
+        from .cli.repl import print_answer
+
+        agent = factory()
+        try:
+            return print_answer(agent, prompt)
+        finally:
+            _restore_conversation_model(agent)
+
+    from .cli.repl import Session
+
+    session = Session(agent_factory=factory, workspace=workspace,
+                      history_path=state_dir() / "cli_history")
+    try:
+        return session.loop(initial_prompt=prompt or None)
+    finally:
+        _restore_conversation_model(session.agent)
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

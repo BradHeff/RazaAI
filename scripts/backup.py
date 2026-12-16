@@ -1,4 +1,4 @@
-"""Back up or restore local project data and the two profile state directories."""
+"""Back up or restore local project data and RazaAI's state directory."""
 
 import argparse
 from datetime import datetime
@@ -7,6 +7,9 @@ from pathlib import Path
 import shutil
 
 from app.config import BASE_DIR
+
+# Current state directory, plus the one used by releases before the Jetson-only build.
+STATE_NAMES = ('razaai', 'razaai-8g')
 
 
 def copy_directory(source, destination):
@@ -24,7 +27,7 @@ def main():
     if root == BASE_DIR or BASE_DIR in root.parents:
         parser.error('Keep backups outside the source checkout')
     state_root = Path(os.getenv('XDG_STATE_HOME', str(Path.home() / '.local/state'))).expanduser()
-    for name in ('razaai', 'razaai-8g'):
+    for name in STATE_NAMES:
         source = (state_root / name).resolve()
         if root == source or source in root.parents:
             parser.error('Keep backups outside the profile state directories')
@@ -32,7 +35,7 @@ def main():
         root.mkdir(parents=True, exist_ok=False, mode=0o700)
         for name in ('data', 'config', 'knowledge'):
             copy_directory(BASE_DIR / name, root / name)
-        for name in ('razaai', 'razaai-8g'):
+        for name in STATE_NAMES:
             copy_directory(state_root / name, root / 'state' / name)
         (root / '.raza-backup').write_text('1\n')
         print(f'Backup written to {root}')
@@ -41,7 +44,7 @@ def main():
             parser.error('Choose a backup created by this script')
         for name in ('data', 'config', 'knowledge'):
             copy_directory(root / name, BASE_DIR / name)
-        for name in ('razaai', 'razaai-8g'):
+        for name in STATE_NAMES:
             copy_directory(root / 'state' / name, state_root / name)
         print('Restored files without deleting newer files. Rebuild the knowledge index before use.')
     return 0

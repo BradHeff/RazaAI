@@ -4,7 +4,7 @@ import ast
 import re
 from pathlib import Path
 
-from app.tui.session import parse_command
+from app.cli.commands import parse_command
 from app.playbooks.technical_guidance import networking_reasoning_guidance
 
 
@@ -84,11 +84,10 @@ def main():
     assert "/improve <topic>" in help_result.message
     print("[PASS] /help advertises the self-audit and controlled self-improvement commands")
 
-    tui = Path("app/tui/app.py").read_text(encoding="utf-8")
-    assert "agent_prompt = prompt" in tui
-    assert "command.action == \"agent\"" in tui
-    assert "self._ask_sync, agent_prompt" in tui
-    print("[PASS] slash agent commands use the normal non-blocking TUI execution path")
+    repl = Path("app/cli/repl.py").read_text(encoding="utf-8")
+    assert 'command.action == "agent"' in repl
+    assert "self.run_turn(command.prompt" in repl
+    print("[PASS] slash agent commands use the normal interruptible CLI turn")
 
     memory = Path("app/memory/manager.py").read_text(encoding="utf-8")
     learned = Path("app/incidents/resolutions.py").read_text(encoding="utf-8")

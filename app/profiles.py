@@ -1,4 +1,4 @@
-"""Hardware defaults shared by the launchers, model setup and diagnostics."""
+"""Hardware defaults for the Jetson Orin Nano 8 GB build of RazaAI."""
 
 from dataclasses import dataclass
 
@@ -12,13 +12,24 @@ class RuntimeProfile:
     code_model: str
     context: int
     batch: int
-    sessions: int
-    port: int
     base_model: str
-    code_base: str
+    # Largest estimated weight size the device can hold next to the OS,
+    # Python, the embedding model and an 8K q8_0 KV cache (7.3 GiB usable).
+    max_weight_bytes: int
+    # Default thinking mode. Hidden reasoning roughly doubles answer latency on
+    # the Orin Nano, so the Jetson answers directly unless RAZAAI_THINK says so.
+    think: str = "off"
+
+    @property
+    def code_base(self) -> str:
+        return self.base_model
 
     def modelfile(self, source: str, *, coding: bool = False) -> str:
-        """Build an Ollama model definition with this profile's memory limits."""
+        """Build an Ollama model definition with this profile's memory limits.
+
+        The model's own chat template is inherited from ``source``: a custom
+        TEMPLATE would break native tool calling, so none is written here.
+        """
         if any(c in source for c in '\n\r'):
             raise ValueError('Model source must fit on one line')
         purpose = ('Propose code changes in the format requested by the application. '
@@ -29,21 +40,26 @@ class RuntimeProfile:
                 f'SYSTEM """{MODEL_PERSONA}\n{purpose}"""\n')
 
 
-PROFILES = {
-    "standard": RuntimeProfile(
-        "standard", "razaai", "razaai-coder", 16384, 512, 4, 8420,
-        "glm4:9b", "qwen2.5-coder:7b-instruct-q4_K_M",
-    ),
-    "8g": RuntimeProfile(
-        "8g", "razaai-8g", "razaai-8g-coder", 4096, 128, 2, 8421,
-        "hf.co/unsloth/Qwen3-4B-Instruct-2507-GGUF:Q4_K_M",
-        "hf.co/unsloth/Qwen3-4B-Instruct-2507-GGUF:Q4_K_M",
-    ),
-}
+JETSON = RuntimeProfile(
+    name="jetson",
+    model="raza",
+    # One model serves chat and code. Two tags of the same weights forced a
+    # full unload and reload on every switch in an 8 GB unified memory pool.
+    code_model="raza",
+    context=8192,
+    batch=256,
+    base_model="hf.co/unsloth/Qwen3-4B-Instruct-2507-GGUF:Q4_K_M",
+    max_weight_bytes=4_600_000_000,
+)
+
+PROFILES = {"jetson": JETSON}
+# Older launchers and service files set RAZAAI_PROFILE=8g.
+_ALIASES = {"8g": "jetson", "": "jetson"}
 
 
-def get_profile(name: str) -> RuntimeProfile:
+def get_profile(name: str | None = None) -> RuntimeProfile:
+    key = _ALIASES.get(str(name or "").strip().casefold(), str(name or "").strip().casefold())
     try:
-        return PROFILES[name]
+        return PROFILES[key]
     except KeyError:
-        raise ValueError("RAZAAI_PROFILE must be 'standard' or '8g'") from None
+        raise ValueError("RAZAAI_PROFILE must be 'jetson'") from None

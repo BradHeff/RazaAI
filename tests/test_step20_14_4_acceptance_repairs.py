@@ -23,8 +23,20 @@ def main():
         removed = cleanup_obsolete_paths(root)
         assert removed == ["app/tools/app"]
         assert not (root / "app/tools/app").exists()
-    deploy = Path("deploy.sh").read_text(encoding="utf-8")
-    assert "python3 -m scripts.upgrade_cleanup" in deploy
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        (root / "app/tui").mkdir(parents=True)
+        (root / "app/tui/app.py").write_text("OLD = True\n", encoding="utf-8")
+        (root / "razaai-8g").write_text("#!/bin/sh\n", encoding="utf-8")
+        (root / "app/cli").mkdir(parents=True)
+        removed = cleanup_obsolete_paths(root)
+        assert set(removed) == {"app/tui", "razaai-8g"}, removed
+        assert (root / "app/cli").is_dir()
+    print("[PASS] in-place upgrades also remove the retired workstation and full-screen interfaces")
+    deploy = Path("install.sh").read_text(encoding="utf-8")
+    assert ".venv/bin/python -m scripts.upgrade_cleanup" in deploy
+    launcher = Path("app/launcher.py").read_text(encoding="utf-8")
+    assert '"-m", "scripts.upgrade_cleanup"' in launcher
     print("[PASS] in-place upgrades remove the retired nested app/tools/app source tree")
 
     old_gate = Path("tests/test_step20_8_11_procedure_guidance_memory.py").read_text(encoding="utf-8")

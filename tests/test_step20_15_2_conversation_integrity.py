@@ -276,7 +276,7 @@ def main():
             os.environ.pop("RAZAAI_MEMORY_DIR", None)
 
     # /digest TUI command routes to the storing prompt.
-    from app.tui.session import parse_command
+    from app.cli.commands import parse_command
 
     cmd = parse_command("/digest")
     assert cmd.handled and cmd.action == "agent"

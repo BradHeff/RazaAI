@@ -750,16 +750,15 @@ def write_report(reports, output_dir, *, profile, host_label):
     elif winner:
         c = winner["candidate"]
         lines += ["## Adopting the winner", "",
-                  "Change the `8g` profile in `app/profiles.py` and its lineage in `app/config.py`, then rebuild:", "",
+                  "Change the Jetson profile in `app/profiles.py` and its lineage in `app/config.py`, then rebuild:", "",
                   "```python",
-                  f'base_model = "{c["source"]}"',
-                  f'code_base = "{c["source"]}"',
-                  f'MODEL_LINEAGE["razaai-8g"] = "{c["lineage"]}"',
+                  f'base_model="{c["source"]}"',
+                  f'MODEL_LINEAGE["raza"] = "{c["lineage"]}"',
                   "```", "",
-                  "```bash", "razaai-8g models", "```", ""]
+                  "```bash", "raza models", "```", ""]
         if winner["think"] not in {"auto"}:
             lines += [f"This candidate was scored with `RAZAAI_THINK={winner['think']}`. "
-                      "Make that the 8g default too, or its results won't carry over.", ""]
+                      "Make that the profile's `think` default too, or its results won't carry over.", ""]
     md = out / "bakeoff.md"
     md.write_text("\n".join(lines), encoding="utf-8")
     return out / "bakeoff.json", md

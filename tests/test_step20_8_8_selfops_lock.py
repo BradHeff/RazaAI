@@ -23,11 +23,11 @@ def main():
     assert locked.selfops_enabled is False
 
     blocked = [m["name"] for m in locked.list_tools() if locked.is_self_modifying(m["name"])]
-    for name in ("apply_self_patch", "promote_self_improvement", "run_model_training",
-                 "promote_model_candidate", "rollback_model_candidate", "add_model_training_example"):
+    for name in ("apply_self_patch", "promote_self_improvement", "rollback_self_improvement",
+                 "stage_improvement_patch"):
         assert name in blocked, name
     for name in ("audit_project", "search_project_code", "get_operational_health",
-                 "self_improvement_status", "model_training_status"):
+                 "self_improvement_status"):
         assert name not in blocked, name
     print(f"[PASS] {len(blocked)} self-modifying tools identified by risk class; read-only self-ops untouched")
 
@@ -38,7 +38,7 @@ def main():
 
     result = locked.execute("apply_self_patch", {"patch_id": "x"})
     assert not result.success and "disabled on this build" in (result.error or "")
-    result = locked.execute("run_model_training", {})
+    result = locked.execute("promote_self_improvement", {})
     assert not result.success and "RAZAAI_SELFOPS" in (result.error or "")
     print("[PASS] direct execution of self-modifying tools is refused with a clear reason")
 

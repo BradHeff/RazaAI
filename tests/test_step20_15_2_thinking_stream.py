@@ -141,38 +141,31 @@ def main():
     print("[PASS] non-streaming chat() keeps reasoning for diagnostics, strips it from the answer")
 
     # 7. TUI indicator contract: thinking counter, not thinking text.
-    tui_source = open("app/tui/app.py", encoding="utf-8").read()
-    assert "_thinking_chunk_from_worker" in tui_source
-    assert "reasoning" in tui_source and "Thinking" in tui_source
+    cli_source = open("app/cli/repl.py", encoding="utf-8").read()
+    assert "def _on_thinking" in cli_source and "thinking_chars" in cli_source
     agent_source = open("app/agent/agent.py", encoding="utf-8").read()
     assert "on_thinking=ctx.on_thinking" in agent_source
-    server_source = open("app/server.py", encoding="utf-8").read()
-    assert "thinking_delta" in server_source
-    print("[PASS] TUI counts reasoning behind the spinner; server streams thinking_delta records")
+    print("[PASS] the terminal counts reasoning behind the spinner and never prints it")
 
 
-    from app.tui.app import RazaTUI, StreamingMessage
+    from rich.console import Console
+    import io as _io
+    from app.cli.repl import THINKING_VERBS, _WorkingView
 
-    verbs = RazaTUI.THINKING_VERBS
-    assert len(verbs) >= 40 and len(set(verbs)) == len(verbs), "verbs must be unique and plentiful"
-    for flavour in ("Cogitating", "Brewing", "Scampering", "Lollygagging"):
-        assert flavour in verbs, flavour
-    assert RazaTUI.THINKING_VERB_SECONDS >= 1.0  # Readable, not a strobe
-    for required in (
-        "_start_thinking_verbs",       # Begins when the assistant bubble mounts
-        "_stop_thinking_verbs",        # ends with the turn
-        "show_thinking",               # label rendered inside the bubble
-        "stop_thinking",
-        "thinking-label",              # Dim styling, distinct from content
-    ):
-        assert required in tui_source, required
-    # The verb must stop the moment real content streams: _stream_chunk_ui
-    # stops the verb timer before the first append_chunk.
-    stream_ui = tui_source.split("def _stream_chunk_ui")[1].split("def ")[0]
-    assert "_thinking_verb_timer.stop()" in stream_ui
-    # The label lives outside _stream_text so it can never leak into answers.
-    assert "self._stream_text += str(chunk" in tui_source
-    print("[PASS] message bubble animates Claude-Code thinking words until the answer streams")
+    assert len(THINKING_VERBS) >= 20 and len(set(THINKING_VERBS)) == len(THINKING_VERBS)
+    for flavour in ("Cogitating", "Brewing", "Scheming"):
+        assert flavour in THINKING_VERBS, flavour
+    view = _WorkingView(Console(file=_io.StringIO(), width=80))
+    view.thinking_chars = 500
+    console = Console(file=_io.StringIO(), width=80, color_system=None)
+    console.print(view)
+    shown = console.file.getvalue()
+    assert "thinking" in shown and "esc to interrupt" in shown
+    view.add_chunk("The answer")
+    console = Console(file=_io.StringIO(), width=80, color_system=None)
+    console.print(view)
+    assert "The answer" in console.file.getvalue()
+    print("[PASS] the spinner shows Claude Code style verbs until the answer streams")
 
     print("=" * 78)
     print("STEP 20.15.2 HIDDEN THINKING STREAM PASSED")
