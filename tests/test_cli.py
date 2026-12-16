@@ -259,7 +259,7 @@ class SessionTests(unittest.TestCase):
         inputs = iter(["!sleep 30", "/exit"])
 
         class Prompt:
-            def prompt(self):
+            def prompt(self, default=""):
                 return next(inputs)
 
         with mock.patch.object(session, "_make_prompt_session", return_value=Prompt()), \
@@ -311,6 +311,40 @@ class InterruptKeyTests(unittest.TestCase):
         watcher, sent = self.watch(True, b"\x1b[A")
         self.assertFalse(watcher.fired)
         self.assertEqual(sent, [])
+
+    def test_keys_typed_during_a_turn_are_kept(self):
+        watcher, sent = self.watch(True, b"check port 22\x7f3\x1b[D")
+        self.assertEqual(sent, [])
+        self.assertEqual(watcher.typed, "check port 23")
+
+    def test_type_ahead_prefills_the_next_prompt(self):
+        from unittest import mock
+        from app.cli import repl
+
+        agent = FakeAgent()
+        session, _out = make_session(agent)
+        defaults = []
+        inputs = iter(["first question", "/exit"])
+
+        class Prompt:
+            def prompt(self, default=""):
+                defaults.append(default)
+                return next(inputs)
+
+        class Watcher:
+            def __init__(self, interruptible=True):
+                self.typed, self.deferred = "and then traceroute it", False
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+        with mock.patch.object(session, "_make_prompt_session", return_value=Prompt()), \
+             mock.patch.object(session, "warm_in_background"), mock.patch.object(repl, "_KeyWatcher", Watcher):
+            session.loop()
+        self.assertEqual(defaults, ["", "and then traceroute it"])
 
     def test_which_commands_are_protected(self):
         from app.cli.repl import is_protected

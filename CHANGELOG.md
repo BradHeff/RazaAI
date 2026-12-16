@@ -4,7 +4,7 @@
 
 RazaAI now targets one device, the Jetson Orin Nano 8 GB, and starts with one command: `raza`.
 
-* Replaced the full-screen Textual interface with an inline terminal in the style of Claude Code: a prompt at the bottom, a spinner while it works, each tool call shown with a one-line result, Esc or Ctrl+C to interrupt without losing the conversation, an arrow-key choice to apply a proposed code change, `!` for shell commands, and `raza -p` for one answer on stdout (with piped input).
+* Replaced the full-screen Textual interface with an inline terminal in the style of Claude Code: a prompt at the bottom, a spinner while it works, each tool call shown with a one-line result, Esc or Ctrl+C to interrupt without losing the conversation, text typed during a turn kept for the next prompt, an arrow-key choice to apply a proposed code change, `!` for shell commands, and `raza -p` for one answer on stdout (with piped input).
 * `raza` works in the directory it starts in. `raza doctor`, `config`, `models`, `update` and `learn` replace the `razaai-8g` and `raza-code` launchers.
 * Added field network tools: port check, traceroute, HTTP and TLS certificate check, subnet calculator, LAN neighbours, LAN scan (private ranges only) and Wi-Fi scan. The agent offers them when a request is about ports, paths, web services, subnets, the LAN or Wi-Fi.
 * One model tag, `raza`, with an 8,192-token context and thinking off by default. The memory check now estimates weight size from parameters and quantization, allows 8-bit and QAT builds that fit, explains a missing model, and caches its verdict instead of calling Ollama on every request.

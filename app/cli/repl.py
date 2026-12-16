@@ -12,6 +12,7 @@ from __future__ import annotations
 import io
 import os
 import random
+import re
 import shutil
 import signal
 import subprocess
@@ -58,6 +59,7 @@ class _WorkingView:
         self.verb = random.choice(THINKING_VERBS)
         self._verb_at = self.started
         self.interruptible = True
+        self.queued = None  # callable returning text typed during the turn
 
     def add_chunk(self, chunk: str) -> None:
         self.text += chunk
@@ -86,6 +88,9 @@ class _WorkingView:
             parts.append(Text(""))
         parts.append(render.spinner_line(frame, self.verb, now - self.started, self.chunks, self.thinking_chars,
                                          interruptible=self.interruptible))
+        queued = " ".join(self.queued().split()) if self.queued else ""
+        if queued:
+            parts.append(Text(f"  > {queued[-70:]}", style=render.DIM))
         return Group(*parts)
 
 
@@ -102,6 +107,7 @@ class _KeyWatcher:
         self.interruptible = interruptible
         self.fired = False
         self.deferred = False
+        self.typed = ""  # type-ahead, offered as the next prompt's text
         self._stop = threading.Event()
         self._thread = None
         self._saved = None
@@ -151,6 +157,21 @@ class _KeyWatcher:
                 except (AttributeError, ProcessLookupError, OSError):
                     pass
                 return
+            self._type_ahead(data)
+
+    _ESCAPES = re.compile(r"\x1b(?:\[[0-9;?]*[ -/]*[@-~]|O.|.)?")
+
+    def _type_ahead(self, data: bytes):
+        # Drop arrow keys and other escape sequences; keep the typed text.
+        text = self._ESCAPES.sub("", data.decode("utf-8", "ignore"))
+        for char in text:
+            if char in "\x7f\b":
+                self.typed = self.typed[:-1]
+            elif char in "\r\n":
+                self.typed += "\n"
+            elif char.isprintable() or char == "\t":
+                self.typed += char
+        self.typed = self.typed[-2000:]
 
     def __exit__(self, *exc):
         self._stop.set()
@@ -181,6 +202,7 @@ class Session:
         self.debug_log: list[str] = []
         self._last_interrupt = 0.0
         self._prompt_session = None
+        self._type_ahead = ""
         self._attach_tool_observer()
 
     # ------------------------------------------------------------------ setup
@@ -264,6 +286,7 @@ class Session:
         self._view = view
         reply, error, interrupted = None, None, False
         watcher = _KeyWatcher(interruptible=interruptible)
+        view.queued = lambda: watcher.typed
         try:
             with Live(view, console=self.console, refresh_per_second=8, transient=True,
                       redirect_stdout=False, redirect_stderr=False) as live:
@@ -290,6 +313,8 @@ class Session:
                 self.debug_log.append(captured.getvalue().strip()[-12000:])
                 self.debug_log = self.debug_log[-8:]
 
+        if watcher.typed.strip():
+            self._type_ahead = (self._type_ahead + watcher.typed).lstrip("\n")
         if watcher.deferred:
             self.console.print(Text("  Esc and Ctrl+C wait until a change has been applied or undone.",
                                     style=render.DIM))
@@ -594,7 +619,8 @@ class Session:
         self._prompt_session = self._make_prompt_session()
         while True:
             try:
-                text = self._prompt_session.prompt()
+                queued, self._type_ahead = self._type_ahead.rstrip("\n"), ""
+                text = self._prompt_session.prompt(default=queued)
             except KeyboardInterrupt:
                 now = time.monotonic()
                 if now - self._last_interrupt < 2.0:

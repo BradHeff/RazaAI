@@ -30,7 +30,7 @@ cd ~/Projects/my-project
 raza
 ```
 
-`raza` opens an inline terminal session in the current directory, in the style of Claude Code. Type a message and press Enter. While RazaAI works, a spinner shows progress and each tool call appears as a line with its result underneath. Press Esc or Ctrl+C to interrupt; the conversation goes back to how it was before that message.
+`raza` opens an inline terminal session in the current directory, in the style of Claude Code. Type a message and press Enter. While RazaAI works, a spinner shows progress and each tool call appears as a line with its result underneath. Press Esc or Ctrl+C to interrupt; the conversation goes back to how it was before that message. Anything you type while it works waits in the next prompt. Applying a code change, undo and checkpoints cannot be interrupted part way.
 
 | Keys | Action |
 | --- | --- |
