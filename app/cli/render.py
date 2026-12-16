@@ -104,8 +104,12 @@ def summarize_result(name: str, result) -> str:
                 if sent is not None:
                     return f"{got}/{sent} replies" + (f" · avg {rtt} ms" if rtt is not None else "") + took
             if name == "dns_lookup":
-                addresses = data.get("addresses") or []
-                return (", ".join(map(str, addresses[:4])) or "no addresses") + took
+                if data.get("error") and not data.get("addresses"):
+                    return f"Error: {_short(data['error'], 140)}"
+                addresses = [a.get("address") if isinstance(a, dict) else a for a in data.get("addresses") or []]
+                shown = ", ".join(str(a) for a in addresses[:4] if a)
+                more = f" (+{len(addresses) - 4})" if len(addresses) > 4 else ""
+                return (shown + more if shown else "no addresses") + took
             if name == "port_check":
                 ports = data.get("ports") or []
                 opened = [str(p["port"]) for p in ports if p.get("state") == "open"]
@@ -195,7 +199,8 @@ def banner(*, version: str, model: str, context: int, workspace, think: str):
     return Panel(Group(*lines), border_style=ACCENT, expand=False, padding=(0, 2))
 
 
-def spinner_line(frame: str, verb: str, seconds: float, tokens: int, thinking_chars: int) -> Text:
+def spinner_line(frame: str, verb: str, seconds: float, tokens: int, thinking_chars: int,
+                 interruptible: bool = True) -> Text:
     line = Text()
     line.append(f"{frame} ", style=ACCENT)
     line.append(f"{verb}…", style=f"bold {ACCENT}")
@@ -204,6 +209,6 @@ def spinner_line(frame: str, verb: str, seconds: float, tokens: int, thinking_ch
         details.append(f"↓ {tokens:,} tokens")
     if thinking_chars:
         details.append("thinking")
-    details.append("esc to interrupt")
+    details.append("esc to interrupt" if interruptible else "applying, please wait")
     line.append(f" ({' · '.join(details)})", style=DIM)
     return line

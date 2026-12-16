@@ -44,6 +44,54 @@ def _configured_code_model():
     return CODE_MODEL, "environment" if os.getenv("RAZAAI_CODE_MODEL") else PROFILE.name
 
 
+OLLAMA_TUNING = {
+    "OLLAMA_FLASH_ATTENTION": "1",
+    "OLLAMA_KV_CACHE_TYPE": "q8_0",
+    "OLLAMA_NUM_PARALLEL": "1",
+    "OLLAMA_MAX_LOADED_MODELS": "1",
+    "LLAMA_ARG_CACHE_RAM": "0",
+}
+
+
+def _environment_from_text(text):
+    """KEY=VALUE pairs from systemd Environment= lines or `systemctl show` output."""
+    import shlex
+
+    env = {}
+    for line in str(text or "").splitlines():
+        line = line.strip()
+        if line.startswith("Environment="):
+            line = line[len("Environment="):]
+        try:
+            words = shlex.split(line)
+        except ValueError:
+            words = line.split()
+        for word in words:
+            key, sep, value = word.partition("=")
+            if sep and key.replace("_", "").isalnum():
+                env[key] = value
+    return env
+
+
+def ollama_service_environment():
+    """The environment systemd gives ollama.service, or None without systemd."""
+    proc = _run(["systemctl", "show", "ollama", "--property=Environment", "--value"])
+    if proc is None or proc.returncode != 0:
+        return None
+    return _environment_from_text(proc.stdout)
+
+
+def ollama_listens_publicly(env):
+    host = str(env.get("OLLAMA_HOST") or "").strip()
+    if not host:
+        return False  # Ollama's default is 127.0.0.1:11434
+    host = host.split("://", 1)[-1]
+    address = host.rsplit(":", 1)[0] if host.count(":") == 1 or host.startswith("[") else host
+    address = address.strip("[]")
+    return address in {"", "0.0.0.0", "::", "*"} or not (
+        address in {"localhost"} or address.startswith("127.") or address == "::1")
+
+
 def checks():
     out = []
     code_model, code_source = _configured_code_model()
@@ -88,24 +136,24 @@ def checks():
     except Exception as exc:  # noqa: BLE001
         out.append(_check("ollama", FAIL, f"unreachable at {OLLAMA_HOST}: {exc}", "sudo systemctl restart ollama"))
 
-    # Ollama runtime env (from the systemd override)
-    override_dir = Path("/etc/systemd/system/ollama.service.d")
-    override = next((p for p in (override_dir / "razaai.conf", override_dir / "razaai-8g.conf") if p.is_file()), None)
-    if override is not None:
-        text = override.read_text(encoding="utf-8", errors="replace")
-        missing = [k for k in ("OLLAMA_FLASH_ATTENTION=1", "OLLAMA_KV_CACHE_TYPE=q8_0", "OLLAMA_NUM_PARALLEL=1",
-                               "OLLAMA_MAX_LOADED_MODELS=1", "LLAMA_ARG_CACHE_RAM=0") if k not in text]
+    # Ollama runtime env: what systemd actually applies, across every drop-in.
+    env = ollama_service_environment()
+    if env is None:
+        override_dir = Path("/etc/systemd/system/ollama.service.d")
+        override = next((p for p in (override_dir / "razaai.conf", override_dir / "razaai-8g.conf") if p.is_file()), None)
+        env = _environment_from_text(override.read_text(encoding="utf-8", errors="replace")) if override else {}
+    if any(key in env for key in OLLAMA_TUNING):
+        missing = [f"{k}={v}" for k, v in OLLAMA_TUNING.items() if env.get(k) != v]
         out.append(_check("ollama tuning", OK if not missing else WARN,
-                          "override present" + ("" if not missing else f"; missing {missing}"),
+                          "Jetson settings applied" + ("" if not missing else f"; missing {missing}"),
                           None if not missing else "sudo ./install.sh --ollama"))
-        exposed = any(line.strip().strip('"').startswith(("Environment=\"OLLAMA_HOST=0.0.0.0", "OLLAMA_HOST=0.0.0.0"))
-                      for line in text.splitlines())
-        if exposed:
-            out.append(_check("ollama exposure", WARN, "Ollama listens on every interface without authentication",
-                              "sudo ./install.sh --ollama (binds it to 127.0.0.1)"))
     else:
-        out.append(_check("ollama tuning", WARN, "no systemd override (memory growth and swap risk on 8 GB)",
+        out.append(_check("ollama tuning", WARN, "no Jetson settings (memory growth and swap risk on 8 GB)",
                           "sudo ./install.sh --ollama"))
+    if ollama_listens_publicly(env):
+        out.append(_check("ollama exposure", WARN,
+                          f"OLLAMA_HOST={env.get('OLLAMA_HOST')}: Ollama's API answers the network without authentication",
+                          "sudo ./install.sh --ollama (binds it to 127.0.0.1)"))
 
     # Memory / swap
     snap = memory_snapshot()

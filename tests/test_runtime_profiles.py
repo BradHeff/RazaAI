@@ -145,5 +145,26 @@ class ModelBudgetTests(unittest.TestCase):
                 client.validate_memory_budget()
 
 
+class DoctorTests(unittest.TestCase):
+    def test_ollama_exposure_is_read_from_the_effective_host(self):
+        from app.doctor import ollama_listens_publicly
+
+        for host, public in (("", False), ("127.0.0.1:11434", False), ("localhost:11434", False),
+                             ("0.0.0.0:11434", True), ("0.0.0.0", True), ("[::]:11434", True),
+                             (":11434", True), ("http://0.0.0.0:11434", True), ("192.168.55.1:11434", True)):
+            with self.subTest(host=host):
+                self.assertEqual(ollama_listens_publicly({"OLLAMA_HOST": host}), public)
+
+    def test_environment_parsing_handles_drop_ins_and_systemctl_show(self):
+        from app.doctor import OLLAMA_TUNING, _environment_from_text
+
+        shown = _environment_from_text('OLLAMA_HOST=0.0.0.0:11434 "OLLAMA_KV_CACHE_TYPE=q8_0" OLLAMA_NUM_PARALLEL=1')
+        self.assertEqual(shown["OLLAMA_HOST"], "0.0.0.0:11434")
+        self.assertEqual(shown["OLLAMA_KV_CACHE_TYPE"], "q8_0")
+        ours = _environment_from_text((ROOT / 'deploy/ollama-override.conf').read_text())
+        self.assertEqual({k: ours.get(k) for k in OLLAMA_TUNING}, OLLAMA_TUNING)
+        self.assertEqual(ours["OLLAMA_HOST"], "127.0.0.1:11434")
+
+
 if __name__ == '__main__':
     unittest.main()

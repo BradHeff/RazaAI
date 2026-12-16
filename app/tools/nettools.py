@@ -48,10 +48,14 @@ def _host(value) -> str:
 
 
 def _resolve(host: str) -> str | None:
-    try:
-        return socket.getaddrinfo(host, None, proto=socket.IPPROTO_TCP)[0][4][0]
-    except (socket.gaierror, OSError, IndexError):
-        return None
+    """First address for host, IPv4 first: many sites publish AAAA records
+    that a school or client LAN cannot route."""
+    for family in (socket.AF_INET, socket.AF_UNSPEC):
+        try:
+            return socket.getaddrinfo(host, None, family, proto=socket.IPPROTO_TCP)[0][4][0]
+        except (socket.gaierror, OSError, IndexError):
+            continue
+    return None
 
 
 # ---------------------------------------------------------------- port_check
@@ -300,19 +304,29 @@ def http_check(url, method="GET", timeout=10):
                       redirects=[f"{r.status_code} {r.headers.get('Location', '')}" for r in response.history],
                       server=response.headers.get("Server"), content_type=response.headers.get("Content-Type"))
         if method == "GET" and "html" in str(response.headers.get("Content-Type", "")):
-            body = response.raw.read(65536, decode_content=True).decode(response.encoding or "utf-8", "replace")
+            raw = response.raw.read(65536, decode_content=True)
+            try:
+                body = raw.decode(response.encoding or "utf-8", "replace")
+            except LookupError:  # an encoding name Python does not know
+                body = raw.decode("utf-8", "replace")
             title = _TITLE_RE.search(body)
             if title:
                 result["title"] = " ".join(title[1].split())[:120]
         response.close()
     except requests.exceptions.SSLError as exc:
+        # The certificate details below usually explain this one.
         result.update(error="TLS handshake or certificate verification failed", detail=str(exc)[:300])
     except requests.exceptions.ConnectionError as exc:
         result.update(error="connection failed", detail=str(exc)[:300])
     except requests.exceptions.Timeout:
         result.update(error=f"no response within {timeout:g} seconds")
-    if parsed.scheme == "https":
-        result["certificate"] = _certificate(parsed.hostname, parsed.port or 443, timeout)
+    except requests.exceptions.RequestException as exc:
+        result.update(error="request failed", detail=str(exc)[:300])
+    # Skip the certificate when the server never answered: two more connection
+    # timeouts would push the tool past its deadline and lose this result.
+    reachable = "status" in result or result.get("error", "").startswith("TLS")
+    if parsed.scheme == "https" and reachable:
+        result["certificate"] = _certificate(parsed.hostname, parsed.port or 443, min(timeout, 5.0))
     return result
 
 
@@ -417,20 +431,33 @@ LAN_NEIGHBORS_DEFINITION = _definition(
 )
 
 
-def _local_networks() -> list[ipaddress.IPv4Network]:
-    proc = subprocess.run(["ip", "-j", "-4", "addr", "show"], capture_output=True, text=True, timeout=5, check=False)
+# Container bridges and the Jetson's USB device-mode link (l4tbr0, usb0, rndis0)
+# are not the site LAN a technician means by "this network".
+_NOT_LAN = ("lo", "docker", "br-", "veth", "virbr", "l4tbr", "usb", "rndis", "dummy", "can", "tun", "wg")
+
+
+def _ip_json(*args) -> list:
+    proc = subprocess.run(["ip", "-j", *args], capture_output=True, text=True, timeout=5, check=False)
     try:
-        rows = json.loads(proc.stdout or "[]")
+        return json.loads(proc.stdout or "[]")
     except json.JSONDecodeError:
         return []
-    networks = []
-    for row in rows:
-        if row.get("ifname") == "lo" or row.get("ifname", "").startswith(("docker", "br-", "veth")):
+
+
+def _local_networks() -> list[ipaddress.IPv4Network]:
+    """This device's IPv4 LANs, the one with the default route first."""
+    default_devs = [row.get("dev") for row in _ip_json("-4", "route", "show", "default") if row.get("dev")]
+    found = []
+    for row in _ip_json("-4", "addr", "show"):
+        name = str(row.get("ifname") or "")
+        if name.startswith(_NOT_LAN):
             continue
         for info in row.get("addr_info") or []:
             if info.get("family") == "inet":
-                networks.append(ipaddress.ip_interface(f"{info['local']}/{info['prefixlen']}").network)
-    return networks
+                network = ipaddress.ip_interface(f"{info['local']}/{info['prefixlen']}").network
+                rank = default_devs.index(name) if name in default_devs else len(default_devs)
+                found.append((rank, network))
+    return [network for _rank, network in sorted(found, key=lambda item: item[0])]
 
 
 def _ping_once(address: str) -> bool:
@@ -463,6 +490,8 @@ def lan_scan(network=None):
         raise ValueError("lan_scan only scans private or link-local networks")
     if net.num_addresses > MAX_SCAN_HOSTS:
         raise ValueError(f"scan at most {MAX_SCAN_HOSTS} addresses (a /23); split the network first")
+    if not shutil.which("ping"):
+        return {"network": str(net), "hosts": [], "error": "the ping command is not installed (iputils-ping)"}
     addresses = [str(a) for a in (net.hosts() if net.prefixlen < 31 else net)]
     started = time.perf_counter()
     with concurrent.futures.ThreadPoolExecutor(max_workers=64) as pool:
@@ -505,6 +534,13 @@ def _split_nmcli(line: str) -> list[str]:
     return fields
 
 
+def _band(freq: str) -> str | None:
+    mhz = freq.split()[0] if freq.split() else ""
+    if not mhz.isdigit():
+        return None
+    return "6 GHz" if int(mhz) > 5925 else "5 GHz" if int(mhz) > 4000 else "2.4 GHz"
+
+
 def parse_nmcli_wifi(output: str) -> list[dict]:
     networks = []
     for line in output.splitlines():
@@ -515,7 +551,7 @@ def parse_nmcli_wifi(output: str) -> list[dict]:
         networks.append({
             "in_use": in_use.strip() == "*", "ssid": ssid or "(hidden)", "bssid": bssid,
             "channel": int(channel) if channel.isdigit() else channel,
-            "band": "5/6 GHz" if freq.split()[0].isdigit() and int(freq.split()[0]) > 4000 else "2.4 GHz",
+            "band": _band(freq),
             "rate": rate, "signal": int(signal) if signal.isdigit() else None, "security": security or "open",
         })
     networks.sort(key=lambda n: -(n["signal"] or 0))

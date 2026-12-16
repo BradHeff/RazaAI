@@ -381,7 +381,8 @@ class ToolRegistry:
                 pass
 
     def execute(self, name, arguments=None):
-        self._notify("start", name, dict(arguments or {}))
+        # Copy for display only; _execute reports malformed arguments as a tool error.
+        self._notify("start", name, dict(arguments) if isinstance(arguments, dict) else {})
         result = self._execute(name, arguments)
         self._notify("end", name, result)
         return result

@@ -168,8 +168,10 @@ class ParserTests(unittest.TestCase):
         self.assertEqual([n["ssid"] for n in nets], ["Guest: Visitors", "Horizon Staff", "(hidden)"])
         staff = nets[1]
         self.assertEqual((staff["bssid"], staff["channel"], staff["band"], staff["in_use"]),
-                         ("AA:BB:CC:DD:EE:01", 36, "5/6 GHz", True))
+                         ("AA:BB:CC:DD:EE:01", 36, "5 GHz", True))
         self.assertEqual(nets[2]["security"], "open")
+        blank = nettools.parse_nmcli_wifi(" :Lab:AA\\:BB\\:CC\\:DD\\:EE\\:04:1::54 Mbit/s:40:WPA2\n")
+        self.assertIsNone(blank[0]["band"])  # nmcli left FREQ empty
 
 
 class ScanSafetyTests(unittest.TestCase):
@@ -181,12 +183,50 @@ class ScanSafetyTests(unittest.TestCase):
     def test_sweep_reports_live_hosts_with_mac_and_name(self):
         from unittest.mock import patch
 
-        with patch.object(nettools, "_ping_once", side_effect=lambda a: a == "192.168.50.2"), \
+        with patch.object(nettools.shutil, "which", return_value="/usr/bin/ping"), \
+             patch.object(nettools, "_ping_once", side_effect=lambda a: a == "192.168.50.2"), \
              patch.object(nettools, "_neighbors", return_value=[{"ip": "192.168.50.2", "mac": "aa:bb:cc:00:11:22"}]), \
              patch.object(nettools, "_reverse_name", return_value="printer.local"):
             r = nettools.lan_scan("192.168.50.0/29")
         self.assertEqual(r["scanned"], 6)
         self.assertEqual(r["hosts"], [{"ip": "192.168.50.2", "mac": "aa:bb:cc:00:11:22", "name": "printer.local"}])
+
+
+    def test_default_scan_uses_the_lan_not_the_usb_link(self):
+        from unittest.mock import patch
+
+        tables = {
+            ("-4", "route", "show", "default"): [{"dst": "default", "gateway": "10.1.20.1", "dev": "wlan0"}],
+            ("-4", "addr", "show"): [
+                {"ifname": "lo", "addr_info": [{"family": "inet", "local": "127.0.0.1", "prefixlen": 8}]},
+                {"ifname": "l4tbr0", "addr_info": [{"family": "inet", "local": "192.168.55.1", "prefixlen": 24}]},
+                {"ifname": "eth0", "addr_info": [{"family": "inet", "local": "172.20.4.50", "prefixlen": 24}]},
+                {"ifname": "wlan0", "addr_info": [{"family": "inet", "local": "10.1.20.77", "prefixlen": 24}]},
+            ],
+        }
+        with patch.object(nettools, "_ip_json", side_effect=lambda *args: tables[args]):
+            networks = [str(n) for n in nettools._local_networks()]
+        self.assertEqual(networks, ["10.1.20.0/24", "172.20.4.0/24"])
+
+    def test_missing_ping_is_reported(self):
+        from unittest.mock import patch
+
+        with patch.object(nettools.shutil, "which", return_value=None):
+            result = nettools.lan_scan("192.168.50.0/29")
+        self.assertIn("ping", result["error"])
+
+
+class HttpCheckTests(unittest.TestCase):
+    def test_unreachable_server_skips_the_certificate_probe(self):
+        from unittest.mock import patch
+        import requests
+
+        with patch("requests.request", side_effect=requests.exceptions.ConnectTimeout("timed out")), \
+             patch.object(nettools, "_certificate") as certificate:
+            result = nettools.http_check("https://10.255.255.1", timeout=2)
+        certificate.assert_not_called()
+        self.assertIn("error", result)
+        self.assertNotIn("certificate", result)
 
 
 class RegistrationTests(unittest.TestCase):

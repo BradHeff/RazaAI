@@ -37,12 +37,13 @@ THINKING_VERBS = (
 )
 SPINNER = ("·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢")
 
-# Commands that change files must not be cut off half way through.
-PROTECTED_PROMPTS = {"/approve", "/undo"}
+# Commands that change files or Git state must not be cut off half way through.
+PROTECTED_PROMPTS = {"/approve", "/undo", "/checkpoint"}
 
 
-class TurnInterrupted(Exception):
-    """Raised inside the agent when the user presses Esc or Ctrl+C."""
+def is_protected(prompt: str | None) -> bool:
+    words = str(prompt or "").split()
+    return bool(words) and words[0].casefold() in PROTECTED_PROMPTS
 
 
 class _WorkingView:
@@ -56,6 +57,7 @@ class _WorkingView:
         self.thinking_chars = 0
         self.verb = random.choice(THINKING_VERBS)
         self._verb_at = self.started
+        self.interruptible = True
 
     def add_chunk(self, chunk: str) -> None:
         self.text += chunk
@@ -82,16 +84,24 @@ class _WorkingView:
             preview.append("\n  ".join(lines))
             parts.append(preview)
             parts.append(Text(""))
-        parts.append(render.spinner_line(frame, self.verb, now - self.started, self.chunks, self.thinking_chars))
+        parts.append(render.spinner_line(frame, self.verb, now - self.started, self.chunks, self.thinking_chars,
+                                         interruptible=self.interruptible))
         return Group(*parts)
 
 
 class _KeyWatcher:
-    """Turn Esc or Ctrl+C into an interrupt of the main thread while a turn runs."""
+    """Turn Esc or Ctrl+C into an interrupt of the main thread while a turn runs.
 
-    def __init__(self, enabled: bool):
-        self.enabled = enabled and sys.stdin.isatty() and os.name == "posix"
+    For a protected turn (applying a change, undo, checkpoint) the keys are
+    swallowed instead, because the terminal would otherwise deliver Ctrl+C as
+    SIGINT straight to the half-finished write.
+    """
+
+    def __init__(self, interruptible: bool = True):
+        self.enabled = sys.stdin.isatty() and os.name == "posix"
+        self.interruptible = interruptible
         self.fired = False
+        self.deferred = False
         self._stop = threading.Event()
         self._thread = None
         self._saved = None
@@ -132,6 +142,9 @@ class _KeyWatcher:
                 continue
             escape_alone = data == b"\x1b"
             if b"\x03" in data or escape_alone:
+                if not self.interruptible:
+                    self.deferred = True
+                    continue
                 self.fired = True
                 try:
                     signal.pthread_kill(self._main, signal.SIGINT)
@@ -247,9 +260,10 @@ class Session:
         snapshot = len(messages) if isinstance(messages, list) else None
         captured = io.StringIO()
         view = _WorkingView(self.console)
+        view.interruptible = interruptible
         self._view = view
         reply, error, interrupted = None, None, False
-        watcher = _KeyWatcher(enabled=interruptible)
+        watcher = _KeyWatcher(interruptible=interruptible)
         try:
             with Live(view, console=self.console, refresh_per_second=8, transient=True,
                       redirect_stdout=False, redirect_stderr=False) as live:
@@ -276,6 +290,9 @@ class Session:
                 self.debug_log.append(captured.getvalue().strip()[-12000:])
                 self.debug_log = self.debug_log[-8:]
 
+        if watcher.deferred:
+            self.console.print(Text("  Esc and Ctrl+C wait until a change has been applied or undone.",
+                                    style=render.DIM))
         if interrupted:
             if snapshot is not None and isinstance(getattr(self.agent, "messages", None), list):
                 del self.agent.messages[snapshot:]
@@ -443,7 +460,7 @@ class Session:
                 self.console.print(render.assistant_message(command.message or ""))
                 self.console.print()
             elif command.action == "agent":
-                self.run_turn(command.prompt, interruptible=command.prompt not in PROTECTED_PROMPTS)
+                self.run_turn(command.prompt, interruptible=not is_protected(command.prompt))
                 self.offer_approval()
             elif command.action in AGENT_REPORTS:
                 self.run_turn(None, report=AGENT_REPORTS[command.action], topic=command.topic)
@@ -482,9 +499,13 @@ class Session:
                 buffer.delete_before_cursor(1)
                 buffer.insert_text("\n")
                 return
-            if buffer.complete_state and buffer.complete_state.current_completion:
-                buffer.apply_completion(buffer.complete_state.current_completion)
-                return
+            state = buffer.complete_state
+            if state and state.completions:
+                chosen = state.current_completion or state.completions[0]
+                typed = buffer.document.text_before_cursor
+                if chosen.text != typed:
+                    # "/he" + Enter runs /help, as Claude Code does.
+                    buffer.apply_completion(chosen)
             buffer.validate_and_handle()
 
         @bindings.add("escape", "enter")
@@ -564,8 +585,12 @@ class Session:
         self.print_banner()
         self.warm_in_background()
         if initial_prompt:
-            if not self.handle(initial_prompt):
-                return 0
+            try:
+                if not self.handle(initial_prompt):
+                    return 0
+            except KeyboardInterrupt:
+                self.console.print(Text("  Interrupted", style="red"))
+                self.console.print()
         self._prompt_session = self._make_prompt_session()
         while True:
             try:
@@ -579,8 +604,14 @@ class Session:
                 continue
             except EOFError:
                 return 0
-            if not self.handle(text):
-                return 0
+            try:
+                if not self.handle(text):
+                    return 0
+            except KeyboardInterrupt:
+                # Outside an agent turn (a `!` command, /status, the approval
+                # choice): stop that step and keep the session.
+                self.console.print(Text("  Interrupted", style="red"))
+                self.console.print()
 
 
 # ---------------------------------------------------------------------------

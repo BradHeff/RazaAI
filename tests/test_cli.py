@@ -114,6 +114,11 @@ class RenderTests(unittest.TestCase):
         ports = ToolResult(True, "port_check", result={"ports": [{"port": 22, "state": "open"},
                                                                   {"port": 80, "state": "closed"}]})
         self.assertEqual(render.summarize_result("port_check", ports), "open: 22 of 2 ports")
+        dns = ToolResult(True, "dns_lookup", result={"addresses": [{"family": "IPv4", "address": "10.42.7.19"},
+                                                                    {"family": "IPv6", "address": "fd00::19"}]})
+        self.assertEqual(render.summarize_result("dns_lookup", dns), "10.42.7.19, fd00::19")
+        missing = ToolResult(True, "dns_lookup", result={"addresses": [], "error": "Name or service not known"})
+        self.assertIn("Name or service not known", render.summarize_result("dns_lookup", missing))
 
 
 class SessionTests(unittest.TestCase):
@@ -244,6 +249,76 @@ class SessionTests(unittest.TestCase):
         self.assertTrue(warmed.is_set())
         self.assertEqual(calls, [120.0])
         self.assertIsNone(make_session(FakeAgent())[0].warm_in_background())
+
+
+    def test_ctrl_c_outside_a_turn_keeps_the_session(self):
+        from unittest import mock
+
+        agent = FakeAgent()
+        session, out = make_session(agent)
+        inputs = iter(["!sleep 30", "/exit"])
+
+        class Prompt:
+            def prompt(self):
+                return next(inputs)
+
+        with mock.patch.object(session, "_make_prompt_session", return_value=Prompt()), \
+             mock.patch.object(session, "run_shell", side_effect=KeyboardInterrupt), \
+             mock.patch.object(session, "warm_in_background"):
+            self.assertEqual(session.loop(), 0)
+        self.assertIn("Interrupted", out.getvalue())
+
+
+class InterruptKeyTests(unittest.TestCase):
+    def watch(self, interruptible, data):
+        import threading
+        import time
+        from unittest import mock
+        from app.cli import repl
+
+        read_end, write_end = os.pipe()
+        sent = []
+        try:
+            with mock.patch.object(repl.sys, "stdin", mock.Mock(fileno=lambda: read_end, isatty=lambda: True)), \
+                 mock.patch.object(repl.signal, "pthread_kill", side_effect=lambda tid, sig: sent.append(sig)):
+                watcher = repl._KeyWatcher(interruptible=interruptible)
+                thread = threading.Thread(target=watcher._watch, daemon=True)
+                thread.start()
+                os.write(write_end, data)
+                time.sleep(0.4)
+                watcher._stop.set()
+                thread.join(2)
+        finally:
+            os.close(read_end)
+            os.close(write_end)
+        return watcher, sent
+
+    def test_ctrl_c_and_esc_interrupt_a_normal_turn(self):
+        import signal
+
+        for key in (b"\x03", b"\x1b"):
+            watcher, sent = self.watch(True, key)
+            self.assertTrue(watcher.fired)
+            self.assertEqual(sent, [signal.SIGINT])
+
+    def test_protected_turns_swallow_the_keys(self):
+        watcher, sent = self.watch(False, b"\x03")
+        self.assertFalse(watcher.fired)
+        self.assertTrue(watcher.deferred)
+        self.assertEqual(sent, [])
+
+    def test_arrow_keys_do_not_interrupt(self):
+        watcher, sent = self.watch(True, b"\x1b[A")
+        self.assertFalse(watcher.fired)
+        self.assertEqual(sent, [])
+
+    def test_which_commands_are_protected(self):
+        from app.cli.repl import is_protected
+
+        self.assertTrue(is_protected("/approve"))
+        self.assertTrue(is_protected("/checkpoint fix dns"))
+        self.assertFalse(is_protected("/reject"))
+        self.assertFalse(is_protected("why is dns slow?"))
 
 
 class PipedInputTests(unittest.TestCase):
