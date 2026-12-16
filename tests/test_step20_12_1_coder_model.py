@@ -105,9 +105,10 @@ def main():
             plan_req["format"]["required"] == ["files", "summary"]
             and "think" not in plan_req
         )
-        assert plan_req["format"]["properties"]["files"]["items"]["properties"]["mode"][
-            "enum"
-        ] == ["create", "replace", "patch", "append"]
+        branches = plan_req["format"]["properties"]["files"]["items"]["anyOf"]
+        assert sorted(m for b in branches for m in b["properties"]["mode"]["enum"]) == [
+            "append", "create", "patch", "replace"
+        ]
 
         class _Legacy:
             def chat(self, messages, tools=None):  # No `format` kwarg

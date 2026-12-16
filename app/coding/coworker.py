@@ -475,24 +475,36 @@ class WorkspaceCoworker:
 
     # Grammar-constrained plans. Small models fail structured output
     # far more often than they fail the coding itself; the schema removes that
-    # failure mode entirely (no prose, no fences, no missing keys).
+    # failure mode entirely (no prose, no fences, no missing keys). Each mode
+    # requires its own fields: with only path and mode required, 2-5B models
+    # sent patches with no new_text and wrote no code at all.
+    _WHOLE_FILE_CHANGE = {
+        "type": "object",
+        "properties": {
+            "path": {"type": "string", "minLength": 1},
+            "mode": {"type": "string", "enum": ["create", "replace", "append"]},
+            "content": {"type": "string", "minLength": 1},
+            "purpose": {"type": "string"},
+        },
+        "required": ["path", "mode", "content"],
+    }
+    _PATCH_CHANGE = {
+        "type": "object",
+        "properties": {
+            "path": {"type": "string", "minLength": 1},
+            "mode": {"type": "string", "enum": ["patch"]},
+            "old_text": {"type": "string", "minLength": 1},
+            "new_text": {"type": "string"},
+            "purpose": {"type": "string"},
+        },
+        "required": ["path", "mode", "old_text", "new_text"],
+    }
     PLAN_SCHEMA = {
         "type": "object",
         "properties": {
             "files": {
                 "type": "array",
-                "items": {
-                    "type": "object",
-                    "properties": {
-                        "path": {"type": "string"},
-                        "mode": {"type": "string", "enum": ["create", "replace", "patch", "append"]},
-                        "content": {"type": "string"},
-                        "old_text": {"type": "string"},
-                        "new_text": {"type": "string"},
-                        "purpose": {"type": "string"},
-                    },
-                    "required": ["path", "mode"],
-                },
+                "items": {"anyOf": [_WHOLE_FILE_CHANGE, _PATCH_CHANGE]},
             },
             "summary": {"type": "string"},
             "verification_hint": {"type": "string"},
