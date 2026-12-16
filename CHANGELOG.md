@@ -11,7 +11,7 @@ RazaAI now targets one device, the Jetson Orin Nano 8 GB, and starts with one co
 * The model loads in the background while you type the first message.
 * `install.sh` replaces `deploy.sh`. `sudo ./install.sh --ollama` installs Ollama settings that listen on localhost only; the previous override exposed Ollama's unauthenticated API on every interface.
 * Removed the workstation profile, browser interface, HTTP service, lightweight HTTP client, release packaging, training and model-lifecycle tools.
-* `raza doctor` reports missing field tool packages and warns while the old `razaai-server` service is enabled.
+* `raza doctor` reports missing field tool packages and warns while the old `razaai-server` service is enabled. It accepts every power mode, and the Jetson guide recommends 25W for carrying the board because MAXN SUPER runs hot.
 * Added newer small models (Qwen3.5 4B, Nemotron 3 Nano 4B, Granite 4 micro, MiniCPM5 2B, Gemma 4 E2B) to the bake-off candidates.
 
 Also in this release, from work merged after 20.16.0:

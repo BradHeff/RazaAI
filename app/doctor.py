@@ -190,12 +190,13 @@ def checks():
     if temps:
         hottest = max(float(t.split()[1].rstrip("°C")) for t in temps)
         out.append(_check("thermals", OK if hottest < 75 else WARN, ", ".join(temps[:4]),
-                          None if hottest < 75 else "sustained >75°C throttles; check airflow / lower nvpmodel mode"))
+                          None if hottest < 75 else "running hot: clear the fan and heatsink, or use 25W (sudo nvpmodel -m 1)"))
     nv = _run(["nvpmodel", "-q"])
     if nv and nv.stdout:
         mode = nv.stdout.strip().splitlines()[0]
-        out.append(_check("power mode", OK if "MAXN" in mode else WARN, mode,
-                          None if "MAXN" in mode else "Use the power modes documented for your JetPack image and cooling setup."))
+        # Every mode is a valid choice: MAXN SUPER is fastest, 25W and 15W run
+        # cooler for a board carried in a bag or case.
+        out.append(_check("power mode", OK, mode if "MAXN" in mode else f"{mode} (MAXN SUPER answers faster)"))
 
     # Connectivity
     online = is_online(refresh=True)

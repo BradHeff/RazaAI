@@ -31,9 +31,19 @@ RazaAI checks a model's size before loading it and refuses weights above about 4
 
 To remove the settings, delete the override file, then run `sudo systemctl daemon-reload` and `sudo systemctl restart ollama`.
 
-## Power and boot
+## Power, heat and boot
 
-`raza doctor` reports the power mode. MAXN SUPER gives the fastest answers on the Orin Nano Super. Set it with `sudo nvpmodel -m <id>` using the ID from `sudo nvpmodel -q --verbose`, and keep the board cooled.
+`raza doctor` reports the power mode and the hottest CPU, GPU and SoC sensors. The Orin Nano Super has three modes: 15W (ID 0), 25W (ID 1, the default) and MAXN SUPER (ID 2). [NVIDIA power modes](https://docs.nvidia.com/jetson/archives/r39.2.1/DeveloperGuide/SD/PlatformPowerAndPerformance/JetsonOrinNanoSeriesJetsonOrinNxSeriesAndJetsonAgxOrinSeries.html)
+
+MAXN SUPER answers fastest and runs hottest. In a long model test at MAXN SUPER the board drew about 21 W, the CPU and GPU sat at 67 to 68 °C and the heatsink was too hot to hold. On the road, and whenever the board is in a bag or case, use 25W. Answers are slower there, because the clocks are lower.
+
+```bash
+sudo nvpmodel -q          # current mode
+sudo nvpmodel -m 1        # 25W, for carrying
+sudo nvpmodel -m 2        # MAXN SUPER, on the bench with good airflow
+```
+
+If `nvpmodel` asks to reboot, let it. Keep the fan and heatsink clear, and don't run long jobs with the board in a closed bag.
 
 Booting to a console instead of the desktop frees several hundred megabytes:
 
