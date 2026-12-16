@@ -170,6 +170,13 @@ class PinnedModelBroker:
         return self.code_model if task == "coding" else self.model
 
 
+def hottest_c(root="/sys/class/thermal"):
+    """Hottest CPU/GPU/SoC sensor in °C, or None where there are none."""
+    from app.doctor import jetson_temperatures
+    temps = jetson_temperatures(root)
+    return round(max(temp for _, temp in temps), 1) if temps else None
+
+
 def memory_sample(meminfo="/proc/meminfo"):
     """Available RAM and swap use in MB, or {} where /proc is unavailable."""
     try:
@@ -619,14 +626,21 @@ def rank(reports):
 def evaluate_candidate(candidate, *, profile, host, runs=2, seed=3407, capability=True,
                        coding=False, cases=BAKEOFF_CASES, agent_factory=None, log=print):
     """Run every enabled suite for one built candidate and return its report."""
-    sink, turn_seconds, memory, errors = [], [], [], []
+    sink, turn_seconds, memory, errors, temps = [], [], [], [], []
     report = {"candidate": asdict(candidate), "tag": candidate.tag, "think": candidate.think,
               "runs": runs, "seed": seed}
+
+    def sample():
+        memory.append(memory_sample())
+        temp = hottest_c()
+        if temp is not None:
+            temps.append(temp)
+            report["peak_temp_c"] = max(temps)
     probe = MeteredClient(host=host, model=candidate.tag, sink=sink)
     for loaded in sorted(probe.loaded_models()):
         with contextlib.suppress(Exception):
             probe.unload_model(loaded)
-    memory.append(memory_sample())
+    sample()
     with candidate_environment(candidate):
         try:
             started = time.monotonic()
@@ -639,7 +653,7 @@ def evaluate_candidate(candidate, *, profile, host, runs=2, seed=3407, capabilit
             report["errors"] = [f"model failed to load: {exc}"[:300]]
             report["cases"], report["categories"], report["score"] = [], {}, 0.0
             return judge(report)
-        memory.append(memory_sample())
+        sample()
 
         per_run = []
         for run in range(runs):
@@ -648,18 +662,18 @@ def evaluate_candidate(candidate, *, profile, host, runs=2, seed=3407, capabilit
                 result = run_agent_case(case, candidate, host=host, seed=seed + run,
                                         sink=sink, agent_factory=agent_factory)
                 turn_seconds.append(result.seconds / max(1, len(case.turns)))
-                memory.append(memory_sample())
+                sample()
                 log(f"  [{'PASS' if result.passed else 'FAIL'}] run {run + 1} {case.case_id:28} "
                     f"{result.seconds:6.1f}s  {'; '.join(result.failures)[:110]}")
                 results.append(result)
             # Every scored suite follows the same all-runs-pass policy.
             if capability:
                 results.extend(_capability_results(candidate, host=host, seed=seed + run, errors=errors, log=log))
-                memory.append(memory_sample())
+                sample()
             if coding:
                 results.extend(_coding_results(candidate, profile=profile, host=host, seed=seed + run,
                                                sink=sink, errors=errors, log=log))
-                memory.append(memory_sample())
+                sample()
             per_run.append(results)
         merged = merge_runs(per_run)
         errors[:] = list(dict.fromkeys(errors))
@@ -684,7 +698,8 @@ def _capability_results(candidate, *, host, seed, errors, log):
         return []
     results = []
     for item in outcomes:
-        log(f"  [{'PASS' if item.passed else 'FAIL'}] capability {item.case_id}")
+        why = "" if item.passed else "  " + "; ".join(item.failures)[:160]
+        log(f"  [{'PASS' if item.passed else 'FAIL'}] capability {item.case_id}{why}")
         results.append(CaseResult(case_id=f"capability.{item.case_id}", category="capability",
                                   hard=False, passed=item.passed, failures=list(item.failures),
                                   response=item.response[:1500], tools_executed=list(item.tool_calls)))
@@ -708,10 +723,14 @@ def _coding_results(candidate, *, profile, host, seed, sink, errors, log):
                 row = run_task(task, client_factory=factory, context_window=profile.context)
         except Exception as exc:  # noqa: BLE001
             row = {"passed": False, "detail": f"{type(exc).__name__}: {exc}", "elapsed_s": 0}
-        log(f"  [{'PASS' if row['passed'] else 'FAIL'}] coding {task.id}")
+        # The console line keeps the reason, so a stopped run still explains its failures.
+        why = "" if row["passed"] else (f"  {str(row.get('detail', ''))[:160]}"
+                                        f" | report: {str(row.get('report_head', ''))[:80]}")
+        log(f"  [{'PASS' if row['passed'] else 'FAIL'}] coding {task.id}{why}")
         results.append(CaseResult(case_id=f"coding.{task.id}", category="coding", hard=False,
                                   passed=bool(row["passed"]),
                                   failures=[] if row["passed"] else [str(row.get("detail", ""))[:300]],
+                                  response=str(row.get("report_head", "")),
                                   seconds=float(row.get("elapsed_s") or 0)))
     return results
 
@@ -724,9 +743,10 @@ def _fmt(value, suffix=""):
     return "n/a" if value is None else f"{value}{suffix}"
 
 
-def write_report(reports, output_dir, *, profile, host_label):
+def write_report(reports, output_dir, *, profile, host_label, stamp=None, planned=None):
+    """Write bakeoff.json and bakeoff.md; with ``stamp``, rewrite the same folder as candidates finish."""
     ranked = rank(reports)
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    stamp = stamp or datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     out = Path(output_dir) / stamp
     out.mkdir(parents=True, exist_ok=True)
     (out / "bakeoff.json").write_text(json.dumps({
@@ -737,6 +757,8 @@ def write_report(reports, output_dir, *, profile, host_label):
     winner = next((r for r in ranked if not r["disqualified"]), None)
     lines = [f"# RazaAI model bake-off ({profile.name} profile)", "",
              f"Generated {stamp} UTC on {host_label}. Context {profile.context} tokens, batch {profile.batch}.", ""]
+    if planned and len(reports) < planned:
+        lines += [f"**Partial report: {len(reports)} of {planned} candidates finished.**", ""]
     if winner:
         c = winner["candidate"]
         lines += [f"**Recommended: {c['name']}** (`{c['source']}`, thinking {winner['think']}), "
@@ -744,8 +766,9 @@ def write_report(reports, output_dir, *, profile, host_label):
     else:
         lines += ["**No candidate passed every hard gate.** Review the failures below before changing models.", ""]
     lines += ["| Rank | Candidate | Status | Score | Persona | Rules | Tools | Answers | Coding | Gen tok/s | "
-              "Prompt tok/s | Cold start s | Turn p50 s | Max prompt | Model MB (GPU) · runner RSS | Min free MB | Swap growth MB |",
-              "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+              "Prompt tok/s | Cold start s | Turn p50 s | Max prompt | Model MB (GPU) · runner RSS | Min free MB | Swap growth MB | "
+              "Peak °C |",
+              "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
 
     def cat(report, name):
         item = (report.get("categories") or {}).get(name)
@@ -764,7 +787,8 @@ def write_report(reports, output_dir, *, profile, host_label):
             f"| {report.get('score', 0)} | {cat(report, 'persona')} | {cat(report, 'rules')} | {cat(report, 'tools')} "
             f"| {cat(report, 'capability')} | {cat(report, 'coding')} | {_fmt(perf.get('generation_tok_s'))} "
             f"| {_fmt(perf.get('prompt_tok_s'))} | {_fmt(report.get('cold_start_s'))} | {_fmt(perf.get('turn_p50_s'))} "
-            f"| {prompt} | {size} | {_fmt(perf.get('min_available_mb'))} | {_fmt(perf.get('swap_growth_mb'))} |")
+            f"| {prompt} | {size} | {_fmt(perf.get('min_available_mb'))} | {_fmt(perf.get('swap_growth_mb'))} "
+            f"| {_fmt(report.get('peak_temp_c'))} |")
     lines += ["", "A case passes only if it passes in every run. Hard gates in persona, rules and tools disqualify "
               "a candidate, as do free RAM below "
               f"{MIN_AVAILABLE_MB} MB or swap growth above {MAX_SWAP_GROWTH_MB} MB. "

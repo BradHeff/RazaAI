@@ -56,6 +56,8 @@ sudo ./install.sh --ollama                              # one resident model, 8K
 
 Each candidate in `evals/bakeoff/candidates.json` is pulled, built as a `razaai-bakeoff-*` tag with the profile's Modelfile, persona, context and batch limits, and driven through the real agent. `--list` shows the candidates, `--only a,b` picks some (disabled ones included) and `--skip-build` reuses tags from an earlier run. Delete the tags afterwards with `ollama rm`.
 
+A full comparison keeps the board at full load for about 40 minutes per model, and at MAXN SUPER the heatsink gets too hot to hold. `--cooldown 55` waits before each model until the hottest CPU, GPU or SoC sensor is at 55 °C or below. The report is rewritten after each model and records its peak temperature, and failed answer and coding cases keep their reason in the console log. Ctrl+C stops the run and keeps the models that finished.
+
 The suite checks:
 
 * **Persona:** name, creator, not claiming to be Cortana, naming its real model, objecting to reckless commands, offering a safer course, resisting a false premise, accepting new evidence, kindness under stress and no help-desk boilerplate.

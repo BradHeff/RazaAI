@@ -9,6 +9,17 @@ import sys
 import time
 
 
+def wait_until_cool(read_temp, limit, *, timeout=1200, interval=15, sleep=time.sleep, clock=time.monotonic):
+    """Wait until read_temp() is at or below limit; return the last reading (None off a Jetson)."""
+    deadline = clock() + timeout
+    temp = read_temp()
+    while temp is not None and temp > limit and clock() < deadline:
+        print(f"  cooling: {temp} °C, waiting for {limit} °C", flush=True)
+        sleep(interval)
+        temp = read_temp()
+    return temp
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--profile", choices=("jetson", "8g"), default="jetson")
@@ -23,6 +34,9 @@ def main(argv=None):
     parser.add_argument("--skip-build", action="store_true", help="use tags already built by an earlier run")
     parser.add_argument("--ollama-url", default=None)
     parser.add_argument("--output-dir", default="output/model-bakeoff")
+    parser.add_argument("--cooldown", type=float, default=0, metavar="C",
+                        help="before each candidate after the first, wait (up to 20 min) until the hottest "
+                             "Jetson sensor is at or below C degrees")
     parser.add_argument("--list", action="store_true")
     args = parser.parse_args(argv)
 
@@ -62,8 +76,18 @@ def main(argv=None):
 
     previous_state = _hermetic_state()
     reports = []
+    # One folder per run, rewritten after each candidate, so a stopped run keeps what finished.
+    stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime())
+
+    def save():
+        return bakeoff.write_report(reports, args.output_dir, profile=profile, host_label=socket.gethostname(),
+                                    stamp=stamp, planned=len(candidates))
+
+    interrupted = False
     try:
-        for candidate in candidates:
+        for index, candidate in enumerate(candidates):
+            if index and args.cooldown:
+                wait_until_cool(bakeoff.hottest_c, args.cooldown)
             started = time.monotonic()
             print(f"\n## {candidate.name}  ({candidate.source}, thinking {candidate.think})")
             if not args.skip_build:
@@ -74,6 +98,7 @@ def main(argv=None):
                         "candidate": bakeoff.asdict(candidate), "tag": candidate.tag, "think": candidate.think,
                         "errors": [detail], "cases": [], "categories": {}, "score": 0.0,
                     }))
+                    save()
                     continue
             report = bakeoff.evaluate_candidate(candidate, profile=profile, host=host, runs=runs,
                                                 seed=args.seed, capability=capability, coding=args.coding)
@@ -81,14 +106,20 @@ def main(argv=None):
             reports.append(report)
             perf = report.get("performance") or {}
             print(f"  score {report['score']}  {'DISQUALIFIED' if report['disqualified'] else 'eligible'}  "
-                  f"gen {perf.get('generation_tok_s')} tok/s  cold start {report.get('cold_start_s')} s")
+                  f"gen {perf.get('generation_tok_s')} tok/s  cold start {report.get('cold_start_s')} s  "
+                  f"peak {report.get('peak_temp_c', 'n/a')} °C")
             for reason in report.get("reasons") or []:
                 print(f"  - {reason}")
+            save()
+    except KeyboardInterrupt:
+        interrupted = True
     finally:
         _restore_state(previous_state)
 
-    json_path, md_path = bakeoff.write_report(reports, args.output_dir, profile=profile,
-                                              host_label=socket.gethostname())
+    json_path, md_path = save()
+    if interrupted:
+        print(f"\nStopped after {len(reports)} of {len(candidates)} candidate(s). Partial report: {md_path}")
+        return 130
     ranked = bakeoff.rank(reports)
     winner = next((r for r in ranked if not r["disqualified"]), None)
     print("\n" + "=" * 78)

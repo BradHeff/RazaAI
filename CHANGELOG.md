@@ -13,6 +13,7 @@ RazaAI now targets one device, the Jetson Orin Nano 8 GB, and starts with one co
 * Removed the workstation profile, browser interface, HTTP service, lightweight HTTP client, release packaging, training and model-lifecycle tools.
 * `raza doctor` reports missing field tool packages and warns while the old `razaai-server` service is enabled. It accepts every power mode, and the Jetson guide recommends 25W for carrying the board because MAXN SUPER runs hot.
 * Added newer small models (Qwen3.5 4B, Nemotron 3 Nano 4B, Granite 4 micro, MiniCPM5 2B, Gemma 4 E2B) to the bake-off candidates.
+* The bake-off records each model's peak temperature, can wait for the board to cool between models (`--cooldown`), logs why answer and coding cases failed, and keeps a partial report when it is stopped.
 
 Also in this release, from work merged after 20.16.0:
 

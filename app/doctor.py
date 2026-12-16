@@ -92,6 +92,20 @@ def ollama_listens_publicly(env):
         address in {"localhost"} or address.startswith("127.") or address == "::1")
 
 
+def jetson_temperatures(root="/sys/class/thermal"):
+    """(sensor, °C) for the CPU, GPU, SoC and junction zones; [] off a Jetson."""
+    temps = []
+    for zone in sorted(Path(root).glob("thermal_zone*")):
+        try:
+            kind = (zone / "type").read_text().strip()
+            temp = int((zone / "temp").read_text().strip()) / 1000
+        except (OSError, ValueError):
+            continue  # Some Orin zones (cv0-cv2) answer "No data available".
+        if any(k in kind.lower() for k in ("cpu", "gpu", "soc", "tj")):
+            temps.append((kind, temp))
+    return temps
+
+
 def checks():
     out = []
     code_model, code_source = _configured_code_model()
@@ -178,18 +192,11 @@ def checks():
                       None if free_gb > 5 else "ollama rm unused models; clear output/"))
 
     # Thermals / power (Jetson)
-    temps = []
-    for zone in sorted(Path("/sys/class/thermal").glob("thermal_zone*")):
-        try:
-            kind = (zone / "type").read_text().strip()
-            temp = int((zone / "temp").read_text().strip()) / 1000
-            if any(k in kind.lower() for k in ("cpu", "gpu", "soc", "tj")):
-                temps.append(f"{kind} {temp:.0f}°C")
-        except (OSError, ValueError):
-            continue
+    temps = jetson_temperatures()
     if temps:
-        hottest = max(float(t.split()[1].rstrip("°C")) for t in temps)
-        out.append(_check("thermals", OK if hottest < 75 else WARN, ", ".join(temps[:4]),
+        hottest = max(temp for _, temp in temps)
+        out.append(_check("thermals", OK if hottest < 75 else WARN,
+                          ", ".join(f"{kind} {temp:.0f}°C" for kind, temp in temps[:4]),
                           None if hottest < 75 else "running hot: clear the fan and heatsink, or use 25W (sudo nvpmodel -m 1)"))
     nv = _run(["nvpmodel", "-q"])
     if nv and nv.stdout:

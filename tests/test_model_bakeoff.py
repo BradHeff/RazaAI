@@ -243,5 +243,78 @@ class ReportTests(unittest.TestCase):
             self.assertEqual(bakeoff.memory_sample(Path(temp) / "missing"), {})
 
 
+
+class FieldRunTests(unittest.TestCase):
+    """A long run on a hot board: temperatures, cooldown, failure reasons and partial reports."""
+
+    def _thermal_tree(self, temp_dir):
+        root = Path(temp_dir)
+        for index, (kind, milli) in enumerate((("cpu-thermal", "67100"), ("gpu-thermal", "68300"),
+                                                ("cv0-thermal", None), ("tboard_thermal", "90000"))):
+            zone = root / f"thermal_zone{index}"
+            zone.mkdir()
+            (zone / "type").write_text(kind + "\n")
+            if milli is None:
+                (zone / "temp").mkdir()  # reading it fails, like "No data available" on the Orin
+            else:
+                (zone / "temp").write_text(milli + "\n")
+        return root
+
+    def test_hottest_sensor_ignores_unreadable_and_board_zones(self):
+        from app.doctor import jetson_temperatures
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = self._thermal_tree(temp)
+            self.assertEqual([kind for kind, _ in jetson_temperatures(root)], ["cpu-thermal", "gpu-thermal"])
+            self.assertEqual(bakeoff.hottest_c(root), 68.3)
+            self.assertIsNone(bakeoff.hottest_c(Path(temp) / "missing"))
+
+    def test_cooldown_waits_until_the_limit_then_gives_up_at_the_timeout(self):
+        from scripts.model_bakeoff import wait_until_cool
+
+        readings, sleeps = iter([70.0, 65.0, 58.0]), []
+        with patch("builtins.print"):
+            self.assertEqual(wait_until_cool(lambda: next(readings), 60, sleep=sleeps.append), 58.0)
+        self.assertEqual(len(sleeps), 2)
+        self.assertIsNone(wait_until_cool(lambda: None, 60, sleep=self.fail))
+        now = [0.0]
+
+        def tick(seconds):
+            now[0] += seconds
+        with patch("builtins.print"):
+            self.assertEqual(wait_until_cool(lambda: 80.0, 60, timeout=60, interval=15,
+                                             sleep=tick, clock=lambda: now[0]), 80.0)
+        self.assertEqual(now[0], 60)
+
+    def test_coding_failures_keep_their_reason_in_the_log(self):
+        task = type("Task", (), {"id": "py.add_with_test"})()
+        row = {"passed": False, "detail": "no usable proposal", "elapsed_s": 4.2,
+               "report_head": "Planner reply had no file blocks"}
+        lines = []
+        with patch("scripts.coding_eval.available_tasks", return_value=[task]), \
+                patch("scripts.coding_eval.run_task", return_value=row):
+            results = bakeoff._coding_results(CANDIDATE, profile=PROFILE, host="http://fake", seed=1,
+                                              sink=[], errors=[], log=lines.append)
+        self.assertIn("no usable proposal", lines[0])
+        self.assertIn("Planner reply had no file blocks", lines[0])
+        self.assertEqual(results[0].response, "Planner reply had no file blocks")
+
+    def test_partial_report_is_rewritten_in_one_folder(self):
+        def report(name, peak):
+            return {"candidate": bakeoff.asdict(bakeoff.Candidate(name, f"src/{name}", name, ())),
+                    "tag": name, "think": "off", "score": 100, "disqualified": False, "reasons": [],
+                    "categories": {}, "performance": {}, "cases": [], "peak_temp_c": peak}
+        with tempfile.TemporaryDirectory() as temp:
+            _, first = bakeoff.write_report([report("a", 67.5)], temp, profile=PROFILE, host_label="jetson",
+                                            stamp="20261216-020000", planned=2)
+            self.assertIn("Partial report: 1 of 2 candidates finished", first.read_text())
+            self.assertIn("| 67.5 |", first.read_text())
+            _, second = bakeoff.write_report([report("a", 67.5), report("b", 70.1)], temp, profile=PROFILE,
+                                             host_label="jetson", stamp="20261216-020000", planned=2)
+            self.assertEqual(first, second)
+            self.assertNotIn("Partial report", second.read_text())
+            self.assertEqual(len(list(Path(temp).iterdir())), 1)
+
+
 if __name__ == "__main__":
     unittest.main()
