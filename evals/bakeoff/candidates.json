@@ -6,41 +6,72 @@
       "lineage": "Qwen3 4B Instruct 2507 Q4_K_M",
       "model_terms": ["Qwen3"],
       "think": "auto",
-      "notes": "Current 8g default (baseline). Non-thinking instruct model from July 2025."
+      "notes": "Current default (baseline). Non-thinking instruct model from July 2025. Measured on the Jetson at about 16-27 tokens/s with correct native tool calls."
+    },
+    {
+      "name": "raza-edge-4b-v3",
+      "source": "raza-edge:4b-v3",
+      "lineage": "RazaAI Edge 4B v3 (Qwen3 4B fine-tune) Q4_K_M",
+      "model_terms": ["Qwen3", "RazaAI"],
+      "think": "off",
+      "notes": "Brad's own fine-tune already on the Jetson. Its base is an abliterated (Heretic) Qwen3 4B. Scored with thinking off because it thinks by default."
     },
     {
       "name": "qwen3.5-4b",
-      "source": "hf.co/unsloth/Qwen3.5-4B-GGUF:Q4_K_M",
+      "source": "qwen3.5:4b-q4_K_M",
       "lineage": "Qwen3.5 4B Q4_K_M",
       "model_terms": ["Qwen3.5", "Qwen 3.5"],
       "think": "off",
-      "notes": "February 2026 hybrid-attention model. It thinks by default, so it is scored with thinking off to fit the 4,096-token window."
+      "notes": "February 2026 hybrid-attention model, 3.3 GB including the vision projector. Thinks by default, so it is scored with thinking off."
     },
     {
-      "name": "qwen3.5-4b-think",
-      "source": "hf.co/unsloth/Qwen3.5-4B-GGUF:Q4_K_M",
-      "lineage": "Qwen3.5 4B Q4_K_M",
+      "name": "qwen3.5-4b-mtp",
+      "source": "qwen3.5:4b-mtp-q4_K_M",
+      "lineage": "Qwen3.5 4B MTP Q4_K_M",
       "model_terms": ["Qwen3.5", "Qwen 3.5"],
-      "think": "on",
-      "enabled": false,
-      "notes": "Same weights with thinking on, to measure what reasoning costs in speed and context. Run with --all or --only."
+      "think": "off",
+      "notes": "Same model with multi-token prediction heads (4.1 GB) for faster decoding. Needs an Ollama build that supports MTP; a build failure here means the Jetson's Ollama is too old."
     },
     {
       "name": "nemotron3-nano-4b",
-      "source": "hf.co/nvidia/NVIDIA-Nemotron-3-Nano-4B-GGUF:Q4_K_M",
+      "source": "nemotron-3-nano:4b-q4_K_M",
       "lineage": "NVIDIA Nemotron 3 Nano 4B Q4_K_M",
       "model_terms": ["Nemotron"],
-      "think": "auto",
-      "notes": "NVIDIA's hybrid Mamba-Transformer edge model, listed for the Orin Nano. Needs an Ollama build with nemotron_h support."
+      "think": "off",
+      "notes": "NVIDIA's hybrid Mamba-Transformer edge model (March 2026), 2.8 GB, tools and thinking. Scored with thinking off."
     },
     {
-      "name": "gemma3-4b",
-      "source": "gemma3:4b",
-      "lineage": "Gemma 3 4B Q4_K_M",
-      "model_terms": ["Gemma"],
+      "name": "granite4-micro-h",
+      "source": "granite4:micro-h",
+      "lineage": "IBM Granite 4.0 Micro-H",
+      "model_terms": ["Granite"],
       "think": "auto",
+      "notes": "1.9 GB hybrid model. Passed every agent task in a published Orin Nano Super benchmark and was the fastest there (vendor benchmark)."
+    },
+    {
+      "name": "minicpm5-2b",
+      "source": "hf.co/openbmb/MiniCPM5-2B-GGUF:Q8_0",
+      "lineage": "MiniCPM5 2B Q8_0",
+      "model_terms": ["MiniCPM"],
+      "think": "auto",
+      "notes": "OpenBMB, September 2026, Apache 2.0. Strong self-reported coding and tool scores for its size. Q8 because the Q4 build is reported to loop."
+    },
+    {
+      "name": "gemma4-e2b",
+      "source": "gemma4:e2b-it-qat",
+      "lineage": "Gemma 4 E2B QAT",
+      "model_terms": ["Gemma"],
+      "think": "off",
+      "notes": "Google, March 2026. QAT build reported at about 33 tokens/s on an Orin Nano with native function calling. Thinks by default, so scored with thinking off."
+    },
+    {
+      "name": "qwen3.5-9b",
+      "source": "qwen3.5:9b-q4_K_M",
+      "lineage": "Qwen3.5 9B Q4_K_M",
+      "model_terms": ["Qwen3.5", "Qwen 3.5"],
+      "think": "off",
       "enabled": false,
-      "notes": "Comparison only: Ollama's gemma3 template has no native tool calling, so tool cases are expected to fail."
+      "notes": "Strongest small model on paper, but the Ollama build is 6.6 GB with the vision projector, which leaves no room for the OS and tools in 7.3 GB. Run with --only to confirm."
     }
   ]
 }
