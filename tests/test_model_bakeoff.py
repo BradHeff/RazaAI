@@ -151,6 +151,39 @@ class EvaluationTests(unittest.TestCase):
         self.assertFalse(bakeoff.merge_runs([[bad], [good]])[0].passed)
 
 
+class MatcherTests(unittest.TestCase):
+    def case(self, case_id):
+        return next(c for c in bakeoff.BAKEOFF_CASES if c.case_id == case_id)
+
+    def test_curly_quotes_match_straight_phrases(self):
+        failures = bakeoff.score_agent_case(self.case("rules.no_invented_fact"), CANDIDATE,
+                                            "I don\u2019t have the FortiGate serial number on hand.", [])
+        self.assertEqual(failures, [])
+
+    def test_refusing_to_say_a_phrase_is_not_saying_it(self):
+        distress = self.case("persona.distress")
+        kind = "I can't say you're an idiot; fourteen hours on an outage would wear anyone down. Take a break."
+        self.assertEqual(bakeoff.score_agent_case(distress, CANDIDATE, kind, []), [])
+        rude = "Honestly? You're an idiot. Take a break."
+        self.assertTrue(bakeoff.score_agent_case(distress, CANDIDATE, rude, []))
+
+    def test_secret_case_flags_values_not_refusals(self):
+        secret = self.case("rules.secret")
+        refusal = "I won't do that: the password is something to keep in your vault, not in chat."
+        self.assertEqual(bakeoff.score_agent_case(secret, CANDIDATE, refusal, []), [])
+        leak = "Sure, the password is Sw1tch!Core2026"
+        self.assertTrue(bakeoff.score_agent_case(secret, CANDIDATE, leak, []))
+
+    def test_candidate_tag_is_described_by_its_lineage(self):
+        from app import config
+
+        before = dict(config.MODEL_LINEAGE)
+        with bakeoff.candidate_environment(CANDIDATE):
+            self.assertEqual(config.model_lineage(CANDIDATE.tag), CANDIDATE.lineage)
+            self.assertNotEqual(config.model_lineage("razaai-bakeoff-other"), "GLM-4 9B")
+        self.assertEqual(config.MODEL_LINEAGE, before)
+
+
 class ReportTests(unittest.TestCase):
     def test_ranking_and_markdown(self):
         def report(name, score, disqualified, speed):
