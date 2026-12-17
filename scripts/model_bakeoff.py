@@ -4,9 +4,24 @@ from __future__ import annotations
 
 import argparse
 import os
+import signal
 import socket
 import sys
 import time
+
+
+def _stop_requested(signum, frame):
+    raise KeyboardInterrupt
+
+
+def install_stop_handlers():
+    """Make SIGINT and SIGTERM stop the run cleanly, keeping the partial report.
+
+    A job started with `nohup ... &` from a script inherits SIGINT as ignored,
+    and Python keeps an inherited ignore, so Ctrl+C or `kill -INT` did nothing.
+    """
+    signal.signal(signal.SIGINT, signal.default_int_handler)
+    signal.signal(signal.SIGTERM, _stop_requested)
 
 
 def wait_until_cool(read_temp, limit, *, timeout=1200, interval=15, sleep=time.sleep, clock=time.monotonic):
@@ -43,6 +58,7 @@ def main(argv=None):
     # log shows progress and keeps every result if the run is stopped.
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(line_buffering=True)
+    install_stop_handlers()
 
     # Profile defaults must be in place before app modules are imported.
     os.environ["RAZAAI_PROFILE"] = args.profile

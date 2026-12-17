@@ -316,5 +316,34 @@ class FieldRunTests(unittest.TestCase):
             self.assertEqual(len(list(Path(temp).iterdir())), 1)
 
 
+    def test_stop_signals_work_when_started_with_sigint_ignored(self):
+        """`nohup ... &` from a script ignores SIGINT; the run must still stop cleanly."""
+        import signal
+        import sys
+        import time as _time
+
+        child = (
+            "import sys\n"
+            "from scripts.model_bakeoff import install_stop_handlers, wait_until_cool\n"
+            "install_stop_handlers()\n"
+            "try:\n"
+            "    wait_until_cool(lambda: 99.0, 50, interval=0.05, timeout=30)\n"
+            "except KeyboardInterrupt:\n"
+            "    print('STOPPED-CLEANLY', flush=True)\n"
+            "    sys.exit(130)\n"
+        )
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            with self.subTest(signal=sig.name):
+                proc = subprocess.Popen(
+                    [sys.executable, "-c", child], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                    text=True, preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_IGN))
+                self.assertIn("cooling", proc.stdout.readline())
+                _time.sleep(0.2)
+                proc.send_signal(sig)
+                out, _ = proc.communicate(timeout=10)
+                self.assertEqual(proc.returncode, 130, out)
+                self.assertIn("STOPPED-CLEANLY", out)
+
+
 if __name__ == "__main__":
     unittest.main()
