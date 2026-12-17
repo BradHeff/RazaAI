@@ -102,6 +102,10 @@ def main(argv=None):
     parser.add_argument("--list", action="store_true")
     parser.add_argument("--client-factory", default=None, help=argparse.SUPPRESS)  # Tests inject a fake
     args = parser.parse_args(argv)
+    # Long runs go to a log under nohup: write each line as it happens, so the
+    # log shows progress and keeps every result if the run is stopped.
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(line_buffering=True)
 
     tasks = available_tasks()
     if args.list:
